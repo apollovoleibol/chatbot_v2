@@ -76,3 +76,8 @@ test('link de pagamento só aparece se for https', () => {
   assert.match(t.resultHtml({ ...base, payment: { invoiceUrl: 'https://sandbox.asaas.com/i/1' } }), /Pagar agora/);
   assert.doesNotMatch(t.resultHtml({ ...base, payment: { invoiceUrl: 'javascript:alert(1)' } }), /Pagar agora|javascript:/);
 });
+
+test('o WhatsApp do chat vem da variável global userData (não de window.userData)', () => {
+  assert.doesNotMatch(source, /window\.userData/);
+  assert.match(source, /typeof userData !== 'undefined' && userData && userData\.whatsapp/);
+});

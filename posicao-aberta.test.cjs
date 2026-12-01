@@ -91,3 +91,18 @@ test('o quadro não fica velho: cache curto e chave nova; o chat mostra a posiç
   assert.match(html, /ag\.position \? ' · ' \+ ag\.position/);
   assert.match(code, /Posição avaliada/);
 });
+
+test('data sem ano dita em dezembro vai para o ano seguinte; data futura não muda; prompt só fala de posição se o quadro disser', () => {
+  const { c } = scope();
+  c.Utilities.formatDate = (d, tz, f) => { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const realNow = Date.now; const fake = new Date(2026, 11, 1, 18, 0).getTime();
+  c.Date = class extends Date { constructor(...a) { if (a.length) super(...a); else super(fake); } static now() { return fake; } };
+  assert.equal(c.corrigirAnoFuturo_('2026-02-06T12:30'), '2027-02-06T12:30');
+  assert.equal(c.corrigirAnoFuturo_('2026-12-05T12:30'), '2026-12-05T12:30');
+  assert.equal(c.corrigirAnoFuturo_('2027-02-06T12:30'), '2027-02-06T12:30');
+  assert.equal(c.corrigirAnoFuturo_('lixo'), 'lixo');
+  const code = fs.readFileSync(__dirname + '/apps-script/Code.gs', 'utf8');
+  assert.match(code, /SÓ fale de posição quando o QUADRO mostrar a linha "EQUIPE COMPETITIVA: SIM"/);
+  assert.match(code, /corrigirAnoFuturo_\(sanitizarDataParaISO\(bData\.data\)\)/);
+  assert.match(code, /corrigirAnoFuturo_\(sanitizarDataParaISO\(rData\.data\)\)/);
+});

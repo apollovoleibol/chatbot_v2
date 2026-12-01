@@ -364,6 +364,19 @@ function validarNomeMenor(nomeEquipe,nomeMenor) {
   return {valido:name.split(/\s+/).length>=2 && PALAVRAS_INVALIDAS_NOME.indexOf(name.toLowerCase())===-1};
 }
 
+// Data sem ano que já passou (ex.: "6 de fevereiro" dito em dezembro) é do ano seguinte. Agendamento nunca é no passado.
+function corrigirAnoFuturo_(iso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(iso || ''));
+  if (!m) return iso;
+  var dt = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0);
+  var limite = Date.now() - 24 * 3600e3;
+  if (dt.getTime() >= limite) return iso;
+  var proximo = new Date(dt.getFullYear() + 1, dt.getMonth(), dt.getDate(), dt.getHours(), dt.getMinutes(), 0);
+  if (proximo.getTime() >= limite && proximo.getTime() - Date.now() < 200 * 86400e3)
+    return Utilities.formatDate(proximo, 'America/Sao_Paulo', "yyyy-MM-dd'T'HH:mm");
+  return iso;
+}
+
 function sanitizarDataParaISO(dataStr) {
   if (!dataStr) return dataStr;
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(dataStr)) return dataStr.substring(0, 16);
@@ -1087,7 +1100,7 @@ function processChatMessage(history, userData) {
       tagProcessada = true;
       try {
         var bData = JSON.parse(bookingMatch[1].replace(/`{3}json|`{3}/g, '').trim());
-        bData.data = sanitizarDataParaISO(bData.data);
+        bData.data = corrigirAnoFuturo_(sanitizarDataParaISO(bData.data));
         var infoExata = normalizarDadosAgendamento(bData.equipe);
         if (infoExata) { bData.equipe = infoExata.equipe; bData.local = infoExata.local; }
         var validacao = validarNomeMenor(bData.equipe, bData.nome_menor);
@@ -1126,7 +1139,7 @@ function processChatMessage(history, userData) {
     if (updateMatch && isAgendamentoAtivo) {
       try {
         var rData = JSON.parse(updateMatch[1].replace(/`{3}json|`{3}/g, '').trim());
-        rData.data = sanitizarDataParaISO(rData.data);
+        rData.data = corrigirAnoFuturo_(sanitizarDataParaISO(rData.data));
         var infoExataR = normalizarDadosAgendamento(rData.equipe);
         if (infoExataR) { rData.equipe = infoExataR.equipe; rData.local = infoExataR.local; }
         if (atualizarAgendamentoExistente(rData, infoAgendamento.reschedule_count, hoje)) {
@@ -1205,7 +1218,7 @@ function montarPromptMestre(userData, hoje, infoAgendamento) {
     '1. VOCÊ POSSUI A AGENDA OFICIAL. AS DATAS DO QUADRO SÃO AS ÚNCAS EXISTENTES. NUNCA diga ao usuário para ir ao WhatsApp verificar horários ou disponibilidade.\n' +
     '2. Valores de mensalidade são informados EXCLUSIVAMENTE de forma presencial. Nunca fale de preços.\n' +
     '3. Se o usuário quiser agendar para uma CRIANÇA/ADOLESCENTE, você NÃO PODE sugerir equipe sem antes saber a IDADE do menor.\n' +
-    '4. EQUIPES COMPETITIVAS (marcadas no QUADRO) só agendam para uma POSIÇÃO ABERTA (levantador, oposto, líbero, central ou ponteiro). Ofereça SOMENTE as posições listadas em "POSIÇÕES ABERTAS". Se a equipe estiver com AGENDAMENTO FECHADO, NÃO agende: explique com gentileza e ofereça outra equipe adequada, se houver. Nunca invente posição nem prometa vaga.\n\n' +
+    '4. EQUIPES COMPETITIVAS (marcadas no QUADRO) só agendam para uma POSIÇÃO ABERTA (levantador, oposto, líbero, central ou ponteiro). Ofereça SOMENTE as posições listadas em "POSIÇÕES ABERTAS". Se a equipe estiver com AGENDAMENTO FECHADO, NÃO agende: explique com gentileza e ofereça outra equipe adequada, se houver. Nunca invente posição nem prometa vaga. SÓ fale de posição quando o QUADRO mostrar a linha "EQUIPE COMPETITIVA: SIM" para a equipe escolhida; se essa linha NÃO existir, NÃO pergunte nem mencione posições, NÃO diga que a equipe é competitiva e use "posicao":null.\n\n' +
     '📋 MÁQUINA DE PASSOS (Siga estritamente esta ordem para Novos Agendamentos):\n' +
     'PASSO 1 (IDADE): Se o usuário disser que é para filho/filha/criança, pergunte: "Qual a idade dele(a)?". Só avançe após a resposta.\n' +
     'PASSO 2 (EQUIPE): Sabendo a idade (ou se for adulto), apresente as opções de Turmas adequadas do QUADRO. Peça para o usuário escolher UMA.\n' +

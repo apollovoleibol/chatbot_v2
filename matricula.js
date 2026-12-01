@@ -70,7 +70,9 @@
   }
   function ids() {
     var ag = window._dadosCadastro && window._dadosCadastro.agendamento;
-    return { tryoutId: ag && ag.id, whatsapp: (window.userData && window.userData.whatsapp) || '', ag: ag || {} };
+    // `userData` é uma variável global de script (const), não uma propriedade de window.
+    var wa = (typeof userData !== 'undefined' && userData && userData.whatsapp) || sessionStorage.getItem('apollo_wa') || '';
+    return { tryoutId: ag && ag.id, whatsapp: wa, ag: ag || {} };
   }
 
   // ---------- páginas ----------
