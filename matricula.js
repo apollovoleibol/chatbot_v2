@@ -77,12 +77,21 @@
 
   // ---------- páginas ----------
   function radioCard(name, value, checked, inner) {
-    return '<label class="cd-radio-label"><input type="radio" name="' + name + '" value="' + esc(value) + '"' + (checked ? ' checked' : '') + ' class="accent-apollo-red flex-shrink-0 mt-0.5"><span class="flex-1">' + inner + '</span></label>';
+    return '<label class="cd-radio-label items-center"><input type="radio" name="' + name + '" value="' + esc(value) + '"' + (checked ? ' checked' : '') + ' class="accent-apollo-red flex-shrink-0"><span class="flex-1 flex items-center justify-between gap-3">' + inner + '</span></label>';
   }
-  var RULE_BOX = '<div class="px-5 py-4 rounded-[18px] bg-apollo-navy/5 dark:bg-white/5 border border-gray-200 dark:border-white/10 mb-4 text-[13px] leading-relaxed text-apollo-navy dark:text-white">'
-    + '<p class="font-bold mb-1">Como é calculada a sua primeira mensalidade</p>'
-    + '<p>Você paga só pelos treinos que ainda vão acontecer neste mês: <b>mensalidade × treinos restantes ÷ treinos do mês</b>. Os treinos cancelados não entram na conta. '
-    + 'Se começar no primeiro treino do mês, paga a mensalidade inteira. <b>A partir do mês seguinte, vale sempre a mensalidade inteira.</b></p></div>';
+  var CAL_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>';
+  var CHEV_ICON = '<svg class="v2-chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transition:transform .2s"><path d="M6 9l6 6 6-6"/></svg>';
+  function dayParts(iso) {
+    var d = new Date(iso + 'T12:00:00');
+    var wd = d.toLocaleDateString('pt-BR', { weekday: 'long' });
+    return { day: String(d.getDate()), mon: d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''), wd: wd.charAt(0).toUpperCase() + wd.slice(1) };
+  }
+  var RULE_HINT = '<div class="v2-note px-4 py-3 mb-4 text-[13px] leading-snug"><b>Você paga só pelos treinos que ainda vão acontecer neste mês.</b> A partir do mês seguinte, vale a mensalidade inteira.</div>';
+  function ruleHow(options) {
+    return '<details class="v2-how v2-card px-4 py-3 mt-1"><summary><span>Como o valor é calculado?</span>' + CHEV_ICON + '</summary>'
+      + '<div class="text-[12.5px] leading-relaxed v2-muted mt-3 space-y-2"><p><b style="color:inherit">mensalidade × treinos restantes ÷ treinos do mês</b>. Treinos cancelados não entram na conta. Começando no primeiro treino do mês, você paga a mensalidade inteira.</p>'
+      + options.map(function (op) { var p = dayParts(op.startDate); return '<p><b style="color:inherit">' + esc(p.wd + ', ' + p.day + ' de ' + p.mon) + ':</b> ' + op.explanation.map(esc).join(' ') + '</p>'; }).join('') + '</div></details>';
+  }
 
   function planPage(ctx) {
     return {
@@ -92,10 +101,10 @@
         id: 'plano_v2', type: 'V2_HTML', required: true,
         html: function (d) {
           var o = state.options || { plans: [], weekdays: [] };
-          var html = '<div class="px-5 py-4 rounded-[18px] bg-apollo-navy/5 dark:bg-white/5 border border-gray-200 dark:border-white/10 mb-4"><p class="text-[15px] font-bold text-apollo-navy dark:text-white">' + esc(o.team && o.team.name) + '</p>'
-            + (o.team && o.team.address ? '<p class="text-[12px] text-gray-500 mt-1">' + esc(o.team.location || '') + ' · ' + esc(o.team.address) + '</p>' : '') + '</div>';
+          var html = '<div class="v2-card px-5 py-4 mb-4"><p class="v2-k mb-1">Sua equipe</p><p class="text-[16px] font-bold">' + esc(o.team && o.team.name) + '</p>'
+            + (o.team && o.team.address ? '<p class="text-[12.5px] v2-muted mt-1">' + esc(o.team.location || '') + ' · ' + esc(o.team.address) + '</p>' : '') + '</div>';
           var selected = d.planDays || (o.plans.length === 1 ? o.plans[0].days : '');
-          o.plans.forEach(function (p) { html += radioCard('v2_plan', p.days, String(selected) === String(p.days), '<b>' + esc(p.label) + '</b> · ' + money(p.monthlyCents) + ' por mês'); });
+          o.plans.forEach(function (p) { html += radioCard('v2_plan', p.days, String(selected) === String(p.days), '<b class="text-[14px]">' + esc(p.label) + '</b><span class="text-right whitespace-nowrap"><b class="text-[16px]">' + money(p.monthlyCents) + '</b><span class="block text-[11px] v2-muted">por mês</span></span>'); });
           html += '<div id="v2_days" class="mt-4"></div>';
           return html;
         },
@@ -104,9 +113,9 @@
           function draw() {
             var chosen = Number((document.querySelector('[name="v2_plan"]:checked') || {}).value || (o.plans.length === 1 ? o.plans[0].days : 0));
             if (!box) return;
-            if (!chosen || chosen >= o.weekdays.length) { box.innerHTML = chosen ? '<p class="text-[12px] text-gray-500">Você treina em todos os dias da equipe: ' + o.weekdays.map(function (w) { return esc(w.name); }).join(' e ') + '.</p>' : ''; return; }
+            if (!chosen || chosen >= o.weekdays.length) { box.innerHTML = chosen ? '<p class="text-[13px] v2-muted">Você treina em todos os dias da equipe: ' + o.weekdays.map(function (w) { return esc(w.name); }).join(' e ') + '.</p>' : ''; return; }
             var picked = (d.weekdays || []).map(String);
-            box.innerHTML = '<p class="text-[11px] font-bold text-apollo-navy/50 dark:text-gray-400 mb-2 uppercase tracking-wide">Em quais dias você vai treinar? (escolha ' + chosen + ')</p>'
+            box.innerHTML = '<p class="v2-k mb-2">Em quais dias você vai treinar? (escolha ' + chosen + ')</p>'
               + o.weekdays.map(function (w) { return '<label class="cd-radio-label"><input type="checkbox" name="v2_wd" value="' + w.day + '"' + (picked.indexOf(String(w.day)) >= 0 ? ' checked' : '') + ' class="accent-apollo-red flex-shrink-0 mt-0.5"><span>' + esc(w.name) + '</span></label>'; }).join('');
           }
           document.querySelectorAll('[name="v2_plan"]').forEach(function (r) { r.addEventListener('change', draw); }); draw();
@@ -128,7 +137,7 @@
 
   function startPage(ctx) {
     return {
-      id: 'inicio', title: 'QUANDO VOCÊ COMEÇA', description: 'Escolha o seu primeiro treino. Se precisar de mais tempo para se organizar, escolha uma data mais adiante.',
+      id: 'inicio', title: 'QUANDO VOCÊ COMEÇA', description: 'Escolha o dia do seu primeiro treino. Precisa de mais tempo? Escolha uma data mais adiante.',
       prepare: async function (d) {
         var key = d.planDays + '|' + (d.weekdays || []).join(',');
         if (state.optionsKey === key && state.options && state.options.options) return;
@@ -139,16 +148,19 @@
         id: 'inicio_v2', type: 'V2_HTML', required: true,
         html: function (d) {
           var o = state.options || { options: [] };
-          var html = RULE_BOX;
-          o.options.forEach(function (op, i) {
-            var title = (op.soonest ? '<span class="text-[10px] font-bold uppercase tracking-wide text-apollo-red block">Próximo treino</span>' : '')
-              + '<b>' + esc(longDate(op.startDate)) + '</b>' + (op.start ? ' · ' + esc(op.start) + ' às ' + esc(op.end) : '')
-              + '<span class="block text-[13px] mt-1">' + (op.full ? 'Mensalidade inteira: ' : 'Primeira mensalidade: ') + '<b>' + money(op.cents) + '</b></span>'
-              + '<span class="block text-[11.5px] text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">' + op.explanation.map(esc).join('<br>') + '</span>'
-              + (op.available ? '' : '<span class="block text-[11.5px] text-apollo-red mt-1">Valor abaixo do mínimo de R$ 5,00. Escolha outra data.</span>');
-            html += '<label class="cd-radio-label' + (op.available ? '' : ' opacity-50') + '"><input type="radio" name="v2_start" value="' + esc(op.startDate) + '"' + (d.startDate === op.startDate ? ' checked' : '') + (op.available ? '' : ' disabled') + ' class="accent-apollo-red flex-shrink-0 mt-0.5"><span class="flex-1">' + title + '</span></label>';
+          var html = RULE_HINT;
+          o.options.forEach(function (op) {
+            var p = dayParts(op.startDate);
+            html += '<label class="v2-date' + (op.available ? '' : ' off') + '"><input type="radio" name="v2_start" value="' + esc(op.startDate) + '"' + (d.startDate === op.startDate ? ' checked' : '') + (op.available ? '' : ' disabled') + '>'
+              + '<span class="v2-cal"><b>' + esc(p.mon) + '</b><span>' + esc(p.day) + '</span></span>'
+              + '<span class="flex-1 min-w-0 flex flex-col justify-center gap-0.5">' + (op.soonest ? '<span><span class="v2-badge">Próximo</span></span>' : '')
+              + '<b class="text-[15px] leading-tight">' + esc(p.wd) + '</b>'
+              + (op.start ? '<span class="text-[12.5px] v2-muted">' + esc(op.start) + ' às ' + esc(op.end) + '</span>' : '')
+              + (op.available ? '' : '<span class="text-[11.5px] v2-red font-semibold leading-snug">Abaixo do mínimo de R$ 5,00. Escolha outra data.</span>') + '</span>'
+              + '<span class="flex flex-col items-end justify-center text-right"><span class="v2-k" style="font-size:10px">' + (op.full ? 'Mensalidade' : '1ª mensalidade') + '</span><b class="text-[19px] leading-tight">' + money(op.cents) + '</b></span>'
+              + '<span class="v2-check">' + CAL_ICON + '</span></label>';
           });
-          return html;
+          return html + ruleHow(o.options);
         },
         collect: function (d) {
           var sel = document.querySelector('[name="v2_start"]:checked');
@@ -192,7 +204,7 @@
       items: [{
         id: 'contrato_v2', type: 'V2_HTML', required: true,
         html: function (d) {
-          return '<div class="space-y-3 text-[13px] text-gray-600 dark:text-gray-300 leading-relaxed"><p>Leia o <a class="text-apollo-red font-bold underline" target="_blank" rel="noopener" href="' + CONTRACT_URL + '">contrato de prestação de serviços 2027</a> e o <a class="text-apollo-red font-bold underline" target="_blank" rel="noopener" href="' + REGULATION_URL + '">regulamento do atleta</a>. Eles se abrem em outra aba.</p></div>'
+          return '<div class="space-y-3 text-[14px] v2-muted leading-relaxed"><p>Leia o <a class="v2-link" target="_blank" rel="noopener" href="' + CONTRACT_URL + '">contrato de prestação de serviços 2027</a> e o <a class="v2-link" target="_blank" rel="noopener" href="' + REGULATION_URL + '">regulamento do atleta</a>. Eles se abrem em outra aba.</p></div>'
             + '<label class="cd-radio-label mt-4"><input type="checkbox" name="v2_contract" value="sim"' + (d.aceite_contrato === 'sim' ? ' checked' : '') + ' class="accent-apollo-red flex-shrink-0 mt-0.5"><span class="font-semibold">Li e aceito o contrato 2027 e o regulamento do atleta.</span></label>';
         },
         collect: function (d) {
@@ -215,10 +227,10 @@
           var rows = [['Atleta', d.nome_atleta], ['Plano', (o.team && o.team.name || '') + ' · ' + d.planDays + 'x por semana'],
             ['Primeiro treino', longDate(op.startDate) + (op.start ? ' · ' + op.start : '')], ['Quem paga e acessa', minor ? d.resp_nome : d.nome_atleta],
             ['Conta Google', d.google_email], ['Pagamento', d.metodo === 'CREDIT_CARD' ? 'Cartão de crédito' : 'Pix']];
-          return '<div class="rounded-[18px] border border-gray-200 dark:border-white/10 divide-y divide-gray-100 dark:divide-white/5 mb-4">'
-            + rows.map(function (r) { return '<div class="flex justify-between gap-3 px-4 py-3 text-[13px]"><span class="text-gray-500">' + esc(r[0]) + '</span><b class="text-right text-apollo-navy dark:text-white">' + esc(r[1]) + '</b></div>'; }).join('') + '</div>'
-            + '<div class="px-5 py-4 rounded-[18px] bg-apollo-navy/5 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-[13px] leading-relaxed text-apollo-navy dark:text-white">'
-            + '<p class="font-bold mb-1">Sua primeira mensalidade: ' + money(op.cents) + '</p>' + (op.explanation || []).map(function (l) { return '<p>' + esc(l) + '</p>'; }).join('') + '</div>';
+          return '<div class="v2-card mb-4" style="overflow:hidden">'
+            + rows.map(function (r, i) { return '<div class="flex justify-between gap-4 px-4 py-3 text-[13px]" style="' + (i ? 'border-top:1px solid rgba(128,138,168,.28)' : '') + '"><span class="v2-muted">' + esc(r[0]) + '</span><b class="text-right break-words min-w-0">' + esc(r[1]) + '</b></div>'; }).join('') + '</div>'
+            + '<div class="v2-alert px-5 py-4 text-[13px] leading-relaxed">'
+            + '<p class="v2-k mb-1">Primeira mensalidade</p><p class="text-[26px] font-extrabold leading-none mb-2">' + money(op.cents) + '</p>' + (op.explanation || []).map(function (l) { return '<p class="v2-muted">' + esc(l) + '</p>'; }).join('') + '</div>';
         },
         collect: function () { return ''; }
       }]
@@ -246,30 +258,32 @@
     var w = r.welcome || {}, p = r.payment || {};
     var first = (r.athleteName || 'Atleta').split(' ')[0];
     var lines = [
-      ['Seu primeiro treino', w.startDate ? '<b>' + esc(longDate(w.startDate)) + '</b>' + (w.start ? ' às ' + esc(w.start) : '') : ''],
-      ['Onde', w.nucleus ? '<b>' + esc(w.nucleus) + '</b>' + (w.address ? '<br><span class="text-gray-500">' + esc(w.address) + '</span> <a class="text-apollo-red font-bold underline" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(w.address) + '">Ver no mapa</a>' : '') : ''],
+      ['Primeiro treino', w.startDate ? '<b>' + esc(longDate(w.startDate)) + '</b>' + (w.start ? ' às ' + esc(w.start) : '') : ''],
+      ['Onde', w.nucleus ? '<b>' + esc(w.nucleus) + '</b>' + (w.address ? '<br><span class="v2-muted">' + esc(w.address) + '</span> <a class="v2-link" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(w.address) + '">Ver no mapa</a>' : '') : ''],
       ['Seu técnico', w.coach ? '<b>' + esc(w.coach) + '</b>' : ''],
-      ['Seu plano', '<b>' + esc(w.planName || '') + '</b>' + (w.monthlyCents ? ' com mensalidade de <b>' + money(w.monthlyCents) + '</b>' : '')]
+      ['Seu plano', '<b>' + esc(w.planName || '') + '</b>' + (w.monthlyCents ? '<br><span class="v2-muted">Mensalidade de ' + money(w.monthlyCents) + '</span>' : '')]
     ].filter(function (l) { return l[1]; });
-    var html = '<div class="flex flex-col gap-5 py-4">'
-      + '<div class="text-center"><h3 class="text-[22px] font-bold text-apollo-navy dark:text-white">Boas-vindas, <span class="text-apollo-red">' + esc(first) + '</span>!</h3>'
-      + '<p class="text-[14px] text-gray-500 dark:text-gray-400 mt-1">' + (r.paid ? 'Seu pagamento foi confirmado: agora você é um atleta Apollo.' : 'Falta só pagar a primeira mensalidade para concluir.') + '</p></div>'
-      + '<div class="rounded-[18px] border border-gray-200 dark:border-white/10 divide-y divide-gray-100 dark:divide-white/5">'
-      + lines.map(function (l) { return '<div class="px-4 py-3 text-[13px]"><span class="block text-[11px] uppercase tracking-wide text-gray-400 mb-0.5">' + l[0] + '</span>' + l[1] + '</div>'; }).join('') + '</div>';
+    var html = '<div class="flex flex-col gap-5 py-2">'
+      + '<div class="flex flex-col items-center text-center gap-2">' + (r.paid ? '<div class="v2-ok" aria-hidden="true"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></div>' : '')
+      + '<h3 class="text-[24px] font-bold leading-tight text-apollo-navy dark:text-white">Boas-vindas, <span class="v2-red">' + esc(first) + '</span>!</h3>'
+      + '<p class="text-[14px] v2-muted leading-snug">' + (r.paid ? 'Pagamento confirmado: agora você é um atleta Apollo.' : 'Falta só pagar a primeira mensalidade para concluir.') + '</p></div>'
+      + '<div class="v2-card" style="overflow:hidden">'
+      + lines.map(function (l, i) { return '<div class="px-4 py-3 text-[14px] leading-snug" style="' + (i ? 'border-top:1px solid rgba(128,138,168,.28)' : '') + '"><span class="v2-k block mb-0.5">' + l[0] + '</span>' + l[1] + '</div>'; }).join('') + '</div>';
     if (!r.paid) {
-      html += '<div class="rounded-[18px] border border-apollo-red/30 bg-apollo-red/5 px-4 py-4 text-[13px] text-apollo-navy dark:text-white leading-relaxed"><p class="font-bold mb-1">Primeira mensalidade: ' + money(w.firstPaymentCents) + '</p>'
-        + (w.explanation || []).map(function (l) { return '<p>' + esc(l) + '</p>'; }).join('');
+      html += '<div class="v2-alert px-4 py-4 text-[13px] leading-relaxed"><p class="v2-k mb-1">Primeira mensalidade</p><p class="text-[26px] font-extrabold leading-none mb-2">' + money(w.firstPaymentCents) + '</p>'
+        + (w.explanation || []).map(function (l) { return '<p class="v2-muted">' + esc(l) + '</p>'; }).join('');
       if (p.pix && p.pix.payload) {
-        html += '<div class="mt-3 text-center">' + (p.pix.encodedImage ? '<img alt="QR Code do Pix" class="mx-auto w-44 h-44 rounded-xl bg-white p-2" src="data:image/png;base64,' + esc(p.pix.encodedImage) + '">' : '')
-          + '<p class="text-[11px] text-gray-500 mt-2 mb-1">Pix copia e cola</p><div class="glass-input rounded-[14px] px-3 py-2 text-[11px] break-all text-left select-all" id="v2PixCode">' + esc(p.pix.payload) + '</div>'
-          + '<button type="button" id="v2CopyPix" class="mt-2 w-full h-[48px] rounded-[16px] bg-apollo-navy text-white font-bold">Copiar código Pix</button></div>';
-      } else if (/^https:\/\//.test(String(p.invoiceUrl || ''))) {
-        html += '<a class="mt-3 flex h-[48px] items-center justify-center rounded-[16px] bg-apollo-navy text-white font-bold" target="_blank" rel="noopener" href="' + esc(p.invoiceUrl) + '">Pagar agora</a>';
+        html += '<div class="mt-4 text-center">' + (p.pix.encodedImage ? '<img alt="QR Code do Pix" class="mx-auto w-44 h-44 rounded-xl bg-white p-2" style="border:1px solid #c3cadb" src="data:image/png;base64,' + esc(p.pix.encodedImage) + '">' : '')
+          + '<p class="v2-k mt-3 mb-1">Pix copia e cola</p><div class="v2-pix px-3 py-2 text-[11.5px] break-all text-left select-all" id="v2PixCode">' + esc(p.pix.payload) + '</div>'
+          + '<button type="button" id="v2CopyPix" class="v2-btn v2-btn-navy mt-3 h-[48px]">Copiar código Pix</button></div>';
+      } else {
+        html += '<p id="v2PixWait" class="mt-3 text-[12.5px] v2-muted flex items-center gap-2"><span class="btn-spinner" style="border-color:rgba(128,128,140,.4);border-top-color:#EE4036"></span>Gerando o QR Code do Pix...</p>';
+        if (/^https:\/\//.test(String(p.invoiceUrl || ''))) html += '<a class="v2-btn v2-btn-navy mt-3 h-[48px]" target="_blank" rel="noopener" href="' + esc(p.invoiceUrl) + '">Pagar agora</a>';
       }
-      html += '<button type="button" id="v2Check" class="mt-2 w-full h-[44px] rounded-[16px] bg-black/5 dark:bg-white/10 text-apollo-navy dark:text-white font-bold text-[13px]">Já paguei</button><p id="v2CheckMsg" class="text-[12px] text-center text-gray-500 mt-1" aria-live="polite"></p></div>';
+      html += '<button type="button" id="v2Check" class="v2-btn v2-btn-soft mt-3 h-[46px] text-[13px]">Já paguei</button><p id="v2CheckMsg" class="text-[12.5px] text-center v2-muted mt-2" aria-live="polite"></p></div>';
     } else {
-      html += '<a class="flex h-[54px] items-center justify-center rounded-[18px] bg-gradient-to-r from-[#FF554A] to-[#EE4036] text-white font-bold shadow-lg" href="' + HUDDLE_URL + '">Abrir minha área do atleta</a>'
-        + '<p class="text-[12px] text-gray-500 text-center leading-relaxed">Entre com a conta Google <b>' + esc(r.googleEmail || 'cadastrada') + '</b>. Lá você acompanha treinos, avisa ausências e paga as próximas mensalidades. Dica: depois de entrar, instale o app na tela inicial.</p>';
+      html += '<a class="v2-btn v2-btn-red h-[54px]" href="' + HUDDLE_URL + '">Abrir minha área do atleta</a>'
+        + '<p class="text-[13px] v2-muted text-center leading-relaxed">Entre com a conta Google <b style="color:inherit">' + esc(r.googleEmail || 'cadastrada') + '</b>. Lá você acompanha treinos, avisa ausências e paga as próximas mensalidades. Dica: depois de entrar, instale o app na tela inicial.</p>';
     }
     return html + '</div>';
   }
@@ -289,6 +303,20 @@
     var check = d.getElementById('v2Check');
     if (check) { check.onclick = function () { poll(true); }; startPolling(); }
     if (r.paid) { stopPolling(); if (window.launchConfetti) window.launchConfetti(); }
+    else if (!(r.payment && r.payment.pix && r.payment.pix.payload)) retryPix(0);
+  }
+
+  // O QR do Pix às vezes demora alguns segundos para ficar pronto: tenta de novo sozinho antes de desistir.
+  async function retryPix(n) {
+    var wait = document.getElementById('v2PixWait'); if (!wait) return;
+    if (n >= 4) { wait.textContent = 'Não conseguimos mostrar o QR Code agora. Use o botão abaixo para pagar.'; return; }
+    await new Promise(function (ok) { setTimeout(ok, 2500); });
+    if (!document.getElementById('v2PixWait')) return;
+    try {
+      var c = ids(), r = await call({ action: 'options', tryoutId: c.tryoutId, whatsapp: c.whatsapp });
+      if (r.resumed && (r.paid || (r.payment && r.payment.pix && r.payment.pix.payload))) { showResult(r); return; }
+    } catch (e) { /* tenta de novo */ }
+    retryPix(n + 1);
   }
 
   async function poll(manual) {

@@ -57,7 +57,7 @@ test('texto de qualquer origem é escapado na tela de resultado', () => {
 });
 
 test('ganchos no assistente: etapas puladas, preparo no servidor, campo V2 e envio da matrícula', () => {
-  assert.match(html, /<script src="matricula\.js\?v=2"><\/script>/);
+  assert.match(html, /<script src="matricula\.js\?v=3"><\/script>/);
   assert.match(html, /MatriculaV2\.buildPages\(fwPages\)/);
   assert.match(html, /item\.type==='V2_HTML'/); assert.match(html, /fwPages\[fwPageIndex\]\.skip/);
   assert.match(html, /if \(window\.MatriculaV2 && MatriculaV2\.enabled\) return fwSubmitV2\(\)/);

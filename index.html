@@ -305,6 +305,70 @@
     .wave-1 { width: 250px; height: 180px; background: #EE4036; animation: wander1 12s infinite linear; }
     .wave-2 { width: 300px; height: 200px; background: #4F46E5; animation: wander2 15s infinite linear; }
     .wave-3 { width: 220px; height: 150px; background: #c026d3; animation: wander3 10s infinite linear; }
+    /* ============================================================
+       MARCA, CONTRASTE E BLOCOS DA MATRÍCULA (v2)
+       Texto pequeno precisa de pelo menos 4,5:1 nos dois temas.
+    ============================================================ */
+    .sign-dark { display: none; } .dark .sign-dark { display: block; } .dark .sign-light { display: none; }
+    #mainHeader { z-index: 60; }
+    .v2-card { background: #fff; border: 1px solid #c3cadb; border-radius: 18px; color: #0F1332; }
+    .dark .v2-card { background: #141a3a; border-color: rgba(255,255,255,0.2); color: #fff; }
+    .v2-note { background: #eef1fb; border: 1px solid #bcc6ea; border-radius: 18px; color: #0F1332; }
+    .dark .v2-note { background: #1b2255; border-color: rgba(255,255,255,0.22); color: #fff; }
+    .v2-alert { background: #fff1f0; border: 1px solid #eea29c; border-radius: 18px; color: #0F1332; }
+    .dark .v2-alert { background: rgba(238,64,54,0.18); border-color: rgba(255,138,130,0.55); color: #fff; }
+    .v2-muted { color: #4b5563; } .dark .v2-muted { color: #cbd5e1; }
+    .v2-k { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #4b5563; } .dark .v2-k { color: #cbd5e1; }
+    .v2-red { color: #c8281e; } .dark .v2-red { color: #ff8a82; }
+    .v2-link { color: #c8281e; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; } .dark .v2-link { color: #ff8a82; }
+    .v2-btn { display: flex; align-items: center; justify-content: center; width: 100%; border-radius: 16px; font-weight: 700; transition: transform .15s; }
+    .v2-btn:active { transform: scale(.98); }
+    .v2-btn-navy { background: #0F1332; color: #fff; } .dark .v2-btn-navy { background: #fff; color: #0F1332; }
+    .v2-btn-soft { background: #e4e8f4; color: #0F1332; } .dark .v2-btn-soft { background: rgba(255,255,255,0.16); color: #fff; }
+    .v2-btn-red { background: linear-gradient(135deg,#FF554A,#EE4036); color: #fff; box-shadow: 0 8px 20px rgba(238,64,54,.3); }
+    .v2-pix { background: #f3f5fb; border: 1px dashed #9aa5c6; border-radius: 14px; color: #0F1332; }
+    .dark .v2-pix { background: #0a0e1b; border-color: rgba(255,255,255,0.3); color: #fff; }
+    .v2-badge { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px; border-radius: 99px; white-space: nowrap; background: #ffe3e0; color: #9f1d14; }
+    .dark .v2-badge { background: rgba(238,64,54,0.28); color: #ffd0cc; }
+    .v2-ok { width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg,#4F46E5,#EE4036); color: #fff; box-shadow: 0 10px 24px rgba(79,70,229,.35); }
+
+    /* Escolha da data de início: cartões de calendário */
+    .v2-date { display: flex; align-items: stretch; gap: 14px; padding: 12px; margin-bottom: 12px; cursor: pointer; border-radius: 20px; background: #fff; border: 1.5px solid #c3cadb; color: #0F1332; transition: border-color .15s, background .15s, transform .15s; }
+    .v2-date:active { transform: scale(.99); }
+    .dark .v2-date { background: #141a3a; border-color: rgba(255,255,255,0.22); color: #fff; }
+    .v2-date input { position: absolute; opacity: 0; pointer-events: none; }
+    .v2-date:has(input:checked) { border-color: #EE4036; background: #fff1f0; box-shadow: 0 0 0 3px rgba(238,64,54,.18); }
+    .dark .v2-date:has(input:checked) { border-color: #ff6a60; background: rgba(238,64,54,0.2); }
+    .v2-date:has(input:focus-visible) { outline: 3px solid #4F46E5; outline-offset: 2px; }
+    .v2-date.off { opacity: .55; cursor: not-allowed; }
+    .v2-cal { width: 62px; flex-shrink: 0; border-radius: 14px; overflow: hidden; text-align: center; background: #fff; border: 1px solid #c3cadb; display: flex; flex-direction: column; }
+    .dark .v2-cal { background: #0a0e1b; border-color: rgba(255,255,255,0.25); }
+    .v2-cal b { display: block; background: #0F1332; color: #fff; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; padding: 3px 0; }
+    .v2-date:has(input:checked) .v2-cal b { background: #EE4036; }
+    .v2-cal span { display: block; font-size: 28px; font-weight: 800; line-height: 1.15; padding: 4px 0 5px; color: #0F1332; }
+    .dark .v2-cal span { color: #fff; }
+    .v2-check { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #8e99b8; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: transparent; }
+    .v2-date:has(input:checked) .v2-check { background: #EE4036; border-color: #EE4036; color: #fff; }
+    details.v2-how summary { cursor: pointer; font-weight: 700; font-size: 13px; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    details.v2-how summary::-webkit-details-marker { display: none; }
+    details.v2-how[open] .v2-chev { transform: rotate(180deg); }
+
+    /* Campos e cartões do assistente: bordas e textos que se enxergam em qualquer tema */
+    #cadastro-view .glass-input { background: #fff; border: 1.5px solid #aeb7cd; color: #0F1332; }
+    #cadastro-view .glass-input::placeholder { color: #667085; }
+    #cadastro-view .glass-input:focus { border-color: #EE4036; box-shadow: 0 0 0 4px rgba(238,64,54,.18); }
+    .dark #cadastro-view .glass-input { background: #0f1430; border-color: rgba(255,255,255,0.28); color: #fff; }
+    .dark #cadastro-view .glass-input::placeholder { color: #aab3cc; }
+    #cadastro-view .cd-radio-label { background: #fff; border: 1.5px solid #c3cadb; color: #0F1332; }
+    #cadastro-view .cd-radio-label:hover { background: #f6f7fc; border-color: #8e99b8; }
+    #cadastro-view .cd-radio-label:has(input:checked) { border-color: #EE4036; background: #fff1f0; }
+    .dark #cadastro-view .cd-radio-label { background: #141a3a; border-color: rgba(255,255,255,0.22); color: #fff; }
+    .dark #cadastro-view .cd-radio-label:hover { background: #1b2255; border-color: rgba(255,255,255,0.4); }
+    .dark #cadastro-view .cd-radio-label:has(input:checked) { border-color: #ff6a60; background: rgba(238,64,54,0.2); }
+    #cadastro-view .cd-radio-label input { width: 18px; height: 18px; }
+    #btnCancelForm { color: #c8281e; } .dark #btnCancelForm { color: #ff8a82; }
+    #cadastro-view .error-msg { font-size: 12px; font-weight: 600; color: #b42318; } .dark #cadastro-view .error-msg { color: #ff9a92; }
+    #fwSubmitError { color: #b42318; } .dark #fwSubmitError { color: #ff9a92; }
   </style>
 </head>
 <body class="flex items-center justify-center p-0 md:p-6 relative overflow-hidden">
@@ -379,17 +443,14 @@
       </div>
     </div>
 
-    <header id="mainHeader" class="glass-header absolute top-0 left-0 w-full px-5 py-4 flex justify-between items-center z-50">
-      <div class="flex items-center gap-3">
-        <div class="logo-header-circle flex items-center justify-center">
-          <img src="https://i.imgur.com/TPTVLAJ.png" alt="Apollo" onerror="this.style.display='none';this.parentElement.innerHTML='<span style=\'color:#EE4036;font-weight:800;\'>A</span>'">
-        </div>
-        <div class="flex flex-col">
-          <h1 id="headerTitle" class="font-bold text-apollo-navy dark:text-white text-[15px] tracking-tight">Assistente Apollo</h1>
-          <div id="headerSubtitleContainer" style="cursor:pointer;" class="flex items-center gap-2 mt-0.5 bg-black/5 dark:bg-white/10 px-2.5 py-1 rounded-[20px] transition-all active:opacity-70">
-            <span id="headerDot" class="w-1.5 h-1.5 rounded-full bg-[#25D366] shadow-[0_0_8px_#25D366]"></span>
-            <span id="headerSubtitle" class="text-apollo-navy/70 dark:text-white/80 text-[10px] font-bold tracking-widest uppercase">WHATSAPP</span>
-          </div>
+    <header id="mainHeader" class="glass-header absolute top-0 left-0 w-full px-5 py-3 flex justify-between items-center z-[60]">
+      <div class="flex items-center gap-3 min-w-0">
+        <img class="sign-light h-10 w-auto shrink-0" src="assets/assinatura-azul.png" alt="Apollo">
+        <img class="sign-dark h-10 w-auto shrink-0" src="assets/assinatura-branca.png" alt="" aria-hidden="true">
+        <h1 id="headerTitle" class="sr-only">Assistente Apollo</h1>
+        <div id="headerSubtitleContainer" style="cursor:pointer;" class="flex items-center gap-2 bg-black/10 dark:bg-white/15 px-3 py-1.5 rounded-[20px] transition-all active:opacity-70">
+          <span id="headerDot" class="w-1.5 h-1.5 rounded-full bg-[#25D366] shadow-[0_0_8px_#25D366]"></span>
+          <span id="headerSubtitle" class="text-apollo-navy dark:text-white text-[10px] font-bold tracking-widest uppercase">WHATSAPP</span>
         </div>
       </div>
       <button id="themeToggle" class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors">
@@ -401,23 +462,22 @@
     <main class="flex-1 flex flex-col w-full overflow-hidden relative">
 
       <div id="pre-chat-view" class="absolute inset-0 flex flex-col items-center justify-center p-8 z-30 overflow-y-auto bg-white/50 dark:bg-black/20 backdrop-blur-md">
-        <div class="logo-circle mb-8 mt-12">
-          <img src="https://i.imgur.com/TPTVLAJ.png" alt="Apollo" onerror="this.style.display='none';this.parentElement.innerHTML='<span style=\'color:#EE4036;font-weight:900;font-size:2rem;\'>A</span>'">
-        </div>
+        <img class="sign-light w-48 mb-6 mt-16" src="assets/assinatura-azul.png" alt="Apollo">
+        <img class="sign-dark w-48 mb-6 mt-16" src="assets/assinatura-branca.png" alt="" aria-hidden="true">
         <h2 class="text-[24px] font-bold text-apollo-navy dark:text-white mb-2 text-center tracking-tight">Vem pra Apollo</h2>
-        <p class="text-apollo-navy dark:text-gray-300 font-medium text-[14px] mb-10 text-center leading-relaxed max-w-[280px]">
-          Confirme o nome de quem está conversando e seu WhatsApp. Para turmas de menores de idade, pediremos também o nome do atleta e o nome e WhatsApp do pai, mãe ou responsável legal.
+        <p class="text-apollo-navy dark:text-gray-200 font-medium text-[14px] mb-8 text-center leading-relaxed max-w-[300px]">
+          Informe seu nome e seu WhatsApp para começar. Se o atleta for menor de idade, pediremos depois os dados dele e do responsável.
         </p>
         <form id="authForm" class="w-full space-y-5 max-w-[300px]">
           <div>
-            <label class="block text-[11px] font-bold text-apollo-navy/50 dark:text-gray-400 mb-2 ml-1 uppercase tracking-widest">Nome Completo</label>
+            <label class="block text-[11px] font-bold text-apollo-navy/80 dark:text-gray-300 mb-2 ml-1 uppercase tracking-widest">Nome Completo</label>
             <input type="text" id="userName" required
               autocomplete="name"
               class="glass-input w-full h-[52px] px-5 rounded-[18px] text-[16px] outline-none"
               placeholder="Ex: Giba Gilberto">
           </div>
           <div>
-            <label class="block text-[11px] font-bold text-apollo-navy/50 dark:text-gray-400 mb-2 ml-1 uppercase tracking-widest">WhatsApp</label>
+            <label class="block text-[11px] font-bold text-apollo-navy/80 dark:text-gray-300 mb-2 ml-1 uppercase tracking-widest">WhatsApp</label>
             <input type="text" id="userWhatsapp" required maxlength="16"
               autocomplete="tel"
               class="glass-input w-full h-[52px] px-5 rounded-[18px] text-[16px] outline-none"
@@ -590,7 +650,7 @@
       </div>
 
       <div id="cadastro-view" class="hidden absolute inset-0 z-50 bg-white dark:bg-[#0a0e1b] flex-col overflow-hidden pt-[76px]">
-        <div id="formScrollArea" class="flex-1 overflow-y-auto p-6 pb-24">
+        <div id="formScrollArea" class="flex-1 overflow-y-auto p-6 pb-40">
           <button id="btnCancelForm" class="mb-4 text-[12px] font-bold text-apollo-red flex items-center gap-1 active:opacity-70">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
             VOLTAR PARA JORNADA
@@ -598,19 +658,19 @@
 
           <div class="mb-6">
             <div class="flex justify-between items-center mb-1.5">
-              <span id="formProgressText" class="text-[11px] font-bold text-gray-400 uppercase tracking-widest">Etapa 1</span>
+              <span id="formProgressText" class="text-[11px] font-bold text-gray-600 dark:text-gray-300 uppercase tracking-widest">Etapa 1</span>
             </div>
             <div id="formProgressBar"><div id="formProgressFill"></div></div>
           </div>
 
           <div id="sectionHeader" class="mb-8">
             <h2 id="sectionTitle" class="text-[20px] font-bold text-apollo-navy dark:text-white mb-2 leading-tight"></h2>
-            <p id="sectionDescription" class="text-[13px] text-gray-500 dark:text-gray-400 hidden whitespace-pre-wrap"></p>
+            <p id="sectionDescription" class="text-[14px] text-gray-700 dark:text-gray-300 hidden whitespace-pre-wrap leading-relaxed"></p>
           </div>
           <form id="dynamicForm" class="space-y-6 flex flex-col"></form>
         </div>
 
-        <div class="absolute bottom-0 left-0 w-full p-4 bg-white/90 dark:bg-[#0a0e1b]/90 border-t border-gray-100 dark:border-white/5 flex flex-col gap-2">
+        <div class="absolute bottom-0 left-0 w-full p-4 bg-white dark:bg-[#0a0e1b] border-t border-gray-200 dark:border-white/10 flex flex-col gap-2">
           <p id="fwSubmitError" class="hidden text-[12px] font-semibold text-apollo-red text-center leading-snug"></p>
           <div class="flex gap-3">
             <button type="button" id="btnBack" class="hidden h-[54px] px-6 rounded-[18px] bg-black/5 dark:bg-white/10 text-apollo-navy dark:text-white font-bold items-center justify-center">←</button>
@@ -628,7 +688,7 @@
   </div>
 
   <script src="metrics.js?v=2"></script>
-  <script src="matricula.js?v=2"></script>
+  <script src="matricula.js?v=3"></script>
   <script>
     // =========================================================
     // CONFIGURAÇÕES DA API E HELPER DE REQUISIÇÃO
@@ -1846,11 +1906,11 @@
         // Etapas da matrícula v2 que dependem do servidor (plano, datas): mostra "carregando" e só então desenha.
         const nextBtn = document.getElementById('btnNext'), errBox = document.getElementById('fwSubmitError');
         document.getElementById('sectionTitle').textContent = page.title;
-        document.getElementById('dynamicForm').innerHTML = '<div class="flex flex-col items-center gap-3 py-16 text-[13px] text-gray-500"><span class="btn-spinner"></span>Carregando...</div>';
+        document.getElementById('dynamicForm').innerHTML = '<div class="flex flex-col items-center gap-3 py-16 text-[13px] v2-muted"><span class="btn-spinner" style="border-color:rgba(128,128,140,.4);border-top-color:#EE4036"></span>Carregando...</div>';
         nextBtn.disabled = true; errBox.classList.add('hidden');
         page.prepare(fwData).then(function(){ nextBtn.disabled = false; fwRenderPage(true); })
           .catch(function(err){
-            document.getElementById('dynamicForm').innerHTML = '<p class="text-[13px] text-apollo-red text-center py-10 leading-relaxed">' + ((err && err.message) || 'Não foi possível carregar agora.') + '</p>';
+            document.getElementById('dynamicForm').innerHTML = '<p class="text-[13px] v2-red font-semibold text-center py-10 leading-relaxed">' + ((err && err.message) || 'Não foi possível carregar agora.') + '</p>';
             nextBtn.disabled = false; document.getElementById('btnNextText').textContent = 'Tentar de novo';
             nextBtn.onclick = function(){ nextBtn.onclick = null; document.getElementById('btnNextText').textContent = 'Continuar'; fwRenderPage(); };
           });
@@ -1892,8 +1952,8 @@
       let html = '<div class="w-full animate-slide-up" data-field="'+item.id+'">';
 
       if(item.type!=='INFO_ONLY' && item.type!=='DECLARATION' && item.type!=='V2_HTML') {
-        html += '<label class="block text-[11px] font-bold text-apollo-navy/50 dark:text-gray-400 mb-2 uppercase tracking-wide leading-relaxed">'+item.title+'</label>';
-        if(item.help) html += '<p class="text-[11px] text-gray-400 dark:text-gray-500 mb-2 leading-relaxed">'+item.help+'</p>';
+        html += '<label class="block text-[11px] font-bold text-apollo-navy/80 dark:text-gray-300 mb-2 uppercase tracking-wide leading-relaxed">'+item.title+'</label>';
+        if(item.help) html += '<p class="text-[12px] text-gray-600 dark:text-gray-300 mb-2 leading-relaxed">'+item.help+'</p>';
       }
 
       switch(item.type) {
@@ -1901,7 +1961,7 @@
           html += item.html(fwData);
           break;
         case 'INFO_ONLY':
-          html += '<div class="px-5 py-4 rounded-[18px] bg-apollo-navy/5 dark:bg-white/5 border border-gray-200 dark:border-white/10"><p class="text-[15px] font-bold text-apollo-navy dark:text-white whitespace-pre-wrap">'+esc(item.title)+'</p></div>';
+          html += '<div class="px-5 py-4 v2-card"><p class="text-[15px] font-bold whitespace-pre-wrap">'+esc(item.title)+'</p></div>';
           break;
         case 'TEXT':
           html += '<input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="'+esc(item.placeholder||'')+'" class="glass-input w-full h-[54px] px-5 rounded-[18px]">';
@@ -1925,10 +1985,10 @@
           html += '<input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="(XX) XXXXX-XXXX" maxlength="15" inputmode="tel" class="glass-input w-full h-[54px] px-5 rounded-[18px]" oninput="maskWhatsapp(this)">';
           break;
         case 'HEIGHT_CM':
-          html += '<div class="relative"><input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="'+esc(item.placeholder||'')+'" maxlength="3" inputmode="numeric" class="glass-input w-full h-[54px] px-5 pr-16 rounded-[18px]" oninput="this.value=this.value.replace(/\\D/g,\'\').slice(0,3)"><span class="absolute right-5 top-1/2 -translate-y-1/2 text-[14px] font-bold text-gray-400 pointer-events-none">cm</span></div>';
+          html += '<div class="relative"><input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="'+esc(item.placeholder||'')+'" maxlength="3" inputmode="numeric" class="glass-input w-full h-[54px] px-5 pr-16 rounded-[18px]" oninput="this.value=this.value.replace(/\\D/g,\'\').slice(0,3)"><span class="absolute right-5 top-1/2 -translate-y-1/2 text-[14px] font-bold text-gray-600 dark:text-gray-300 pointer-events-none">cm</span></div>';
           break;
         case 'WEIGHT_KG':
-          html += '<div class="relative"><input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="'+esc(item.placeholder||'')+'" maxlength="6" inputmode="decimal" class="glass-input w-full h-[54px] px-5 pr-16 rounded-[18px]" oninput="this.value=this.value.replace(/[^\\d,.]/g,\'\').slice(0,6)"><span class="absolute right-5 top-1/2 -translate-y-1/2 text-[14px] font-bold text-gray-400 pointer-events-none">kg</span></div>';
+          html += '<div class="relative"><input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="'+esc(item.placeholder||'')+'" maxlength="6" inputmode="decimal" class="glass-input w-full h-[54px] px-5 pr-16 rounded-[18px]" oninput="this.value=this.value.replace(/[^\\d,.]/g,\'\').slice(0,6)"><span class="absolute right-5 top-1/2 -translate-y-1/2 text-[14px] font-bold text-gray-600 dark:text-gray-300 pointer-events-none">kg</span></div>';
           break;
         case 'PARAGRAPH_TEXT':
           html += '<textarea name="f_'+item.id+'" rows="3" placeholder="'+esc(item.placeholder||'')+'" class="glass-input w-full px-5 py-3.5 rounded-[18px] resize-none">'+esc(prefill)+'</textarea>';
@@ -1968,7 +2028,7 @@
           html += '<div id="dias_container" class="space-y-0"></div>';
           break;
         case 'BANK_SELECT': {
-          if(item.description) html += '<p class="text-[12px] text-gray-500 dark:text-gray-400 mb-3 leading-relaxed">'+item.description+'</p>';
+          if(item.description) html += '<p class="text-[12px] text-gray-600 dark:text-gray-300 mb-3 leading-relaxed">'+item.description+'</p>';
           const sv = fwData[item.id]||'';
           html += '<select name="f_'+item.id+'" class="glass-input w-full h-[54px] px-5 rounded-[18px]"><option value="">Selecione o banco...</option>';
           BANKS_TOP.forEach(function(b){ html += '<option value="'+esc(b)+'"'+(sv===b?' selected':'')+'>'+b+'</option>'; });
@@ -1979,7 +2039,7 @@
         }
         case 'DECLARATION': {
           const declChk = fwData[item.id] ? 'checked' : '';
-          html += '<div class="text-[13px] text-gray-600 dark:text-gray-300 leading-relaxed space-y-4 mb-8">'
+          html += '<div class="text-[13px] text-gray-700 dark:text-gray-300 leading-relaxed space-y-4 mb-8">'
             + '<p>Declaro, para os devidos fins, que todas as informações fornecidas nesta ficha de anamnese são verdadeiras e de minha inteira responsabilidade, prestadas de forma livre e espontânea. Reconheço, ainda, que sou responsável pela minha própria integridade física e/ou pela integridade de meus dependentes legais, especialmente no que se refere à aptidão para a prática de atividades físicas, eximindo a organização responsável de qualquer responsabilidade por eventuais consequências decorrentes da omissão ou falsidade dessas informações.</p>'
             + '<p>Autorizo, de forma gratuita, irrevogável e por prazo indeterminado, a captação, utilização e divulgação da minha imagem e/ou de meus dependentes legais, bem como voz e nome, em fotos, vídeos e gravações de áudio realizados durante atividades, treinos, eventos, jogos e demais ações vinculadas ao projeto. Esta autorização inclui o uso em materiais promocionais, institucionais, publicitários ou educacionais, físicos ou digitais, inclusive em redes sociais, sites e outros meios de comunicação, a critério da organização.</p>'
             + '<p>Declaro estar ciente de que a presente autorização é concedida a título gratuito, não sendo devida qualquer remuneração, compensação ou reembolso pela utilização da imagem, voz ou nome, e que não há limitação territorial para o uso do material, podendo este ser utilizado no Brasil e/ou no exterior.</p>'
@@ -2069,6 +2129,7 @@
           const v = el ? el.value.trim() : '';
           if(!v){ if(item.required) showErr(); }
           else if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) showErr('E-mail inválido.');
+          else if(item.id==='google_email2' && v.toLowerCase()!==String(fwData.google_email||'').trim().toLowerCase()) showErr('Os dois e-mails precisam ser iguais.');
           else { fwData[item.id]=v; hideErr(); }
           return;
         }
