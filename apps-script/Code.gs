@@ -25,11 +25,15 @@ const CACHE_TTL_QUADRO = 120;
 const CACHE_KEY_AGENDA_PUBLICA = 'agenda_publica_v1';
 const CACHE_TTL_AGENDA_PUBLICA = 300; // 5 min — landing page pública, tráfego de visitantes sem login
 const FETCH_DEADLINE   = 10;
+// Ciclo ofertado pelo assistente: só as turmas da grade deste ciclo (team_season_schedules, migração 067 do Huddle), com os horários dele.
+// Antes de 2027 o assistente já oferece 2027; a partir de 2027 oferece o ano corrente.
+const CICLO_OFERTA = 2027;
 
 const TURMAS_MENORES = [
-  'escolinha a', 'escolinha b', 'escolinha c',
+  'escolinha a', 'escolinha b', 'escolinha c', 'escolinha d',
   'pré-equipe', 'pre-equipe',
-  'equipe feminino', 'equipe masculino'
+  'equipe feminino', 'equipe masculino',
+  'sub-15/16', 'sub-16/17', 'sub-17/18'
 ];
 
 const PALAVRAS_INVALIDAS_NOME = [
@@ -467,6 +471,19 @@ function buscarPosicoesAbertas_(teamId) {
   return (JSON.parse(r.getContentText() || '[]') || []).map(function(p) { return p.position; });
 }
 
+// Confere se o agendamento é de uma turma da grade do ciclo ofertado e de uma data a partir do retorno dos treinos.
+// Devolve o texto para o usuário, ou null se estiver tudo certo. Falha de leitura não bloqueia (a grade por ciclo é opcional).
+function verificarOferta_(equipeNome, dataISO) {
+  try {
+    var oferta = ofertaDoCiclo_();
+    if (!oferta.ativa) return null;
+    var id = buscarTeamId(equipeNome);
+    if (id && !equipeNaOferta_(id, oferta)) return 'A turma ' + equipeNome + ' não faz parte da grade de ' + oferta.ano + '. Escolha uma das turmas do quadro, por favor. 🏐';
+    if (oferta.desde && String(dataISO || '').slice(0, 10) < oferta.desde) return 'Os treinos de ' + oferta.ano + ' começam em ' + oferta.desde.split('-').reverse().join('/') + '. Escolha uma data a partir daí, por favor. 🏐';
+  } catch(e) { Logger.log('[WARN verificarOferta_] ' + e); }
+  return null;
+}
+
 function registrarAgendamento(whatsapp, nome, data) {
   var team = buscarEquipeAgendamento_(data.equipe);
   var booking = bookingForTeam_(team,nome,data,whatsapp);
@@ -667,9 +684,15 @@ function obterQuadroDoSupabase() {
 
     var diasSemana = ['Domingo','Segunda-feira','Terça-feira','Quarta-feira','Quinta-feira','Sexta-feira','Sábado'];
     var texto = '';
+    var oferta = ofertaDoCiclo_(), gradesPorEquipe = oferta.grades;
+    var anoAtual = oferta.ano;
 
     for (var i = 0; i < equipes.length; i++) {
       var eq = equipes[i];
+      // Só as turmas da grade do ciclo ofertado (2027): equipe sem treinos no ciclo não entra no quadro do assistente
+      var gradesEq = gradesPorEquipe[eq.id];
+      if (!equipeNaOferta_(eq.id, oferta)) continue;
+      eq.training_schedule = gradeDoAno(eq.training_schedule, gradesEq, anoAtual);
 
       var headCoach = null;
       if (eq.team_coaches && eq.team_coaches.length > 0) {
@@ -688,7 +711,7 @@ function obterQuadroDoSupabase() {
         });
       }
 
-      var datas = calcularProximasDatas(eq.training_schedule || [], allBlocked[eq.id] || []);
+      var datas = calcularProximasDatas(eq.training_schedule || [], allBlocked[eq.id] || [], gradesEq, oferta.desde);
       var datasValidas = datas.filter(function(d) { return d !== '-'; });
 
       var competitiva = eq.competitive === true, posicoes = abertas[eq.id] || [];
@@ -743,12 +766,13 @@ function obterAgendaPublica() {
       muteHttpExceptions: true, deadline: FETCH_DEADLINE
     });
     var teamsRaw = JSON.parse(teamsResp.getContentText());
-    var teams = Array.isArray(teamsRaw) ? teamsRaw.map(function(t) {
+    var ofertaPublica = ofertaDoCiclo_(), gradesPublicas = ofertaPublica.grades, anoPublico = ofertaPublica.ano;
+    var teams = Array.isArray(teamsRaw) ? teamsRaw.filter(function(t) { return equipeNaOferta_(t.id, ofertaPublica); }).map(function(t) {
       return {
         id: t.id, name: t.name, category: t.category, gender: t.gender,
         age_min: t.age_min, age_max: t.age_max, description: t.description || '',
         color_hex: t.color_hex || '#6366F1',
-        training_schedule: t.training_schedule || [],
+        training_schedule: gradeDoAno(t.training_schedule, gradesPublicas[t.id], anoPublico),
         location_name: t.training_locations ? t.training_locations.name : null,
         location_address: t.training_locations ? t.training_locations.address : null
       };
@@ -845,24 +869,88 @@ function diagnosticarConexaoSupabase() {
   Logger.log('=== FIM DO DIAGNÓSTICO ===');
 }
 
-// Calcula as 3 próximas datas de treino a partir de training_schedule JSONB e lista de datas bloqueadas.
+// Grade por ciclo (migração 067 do Huddle, tabela team_season_schedules): { team_id: { ano: [slots] } }.
+// Ciclo sem treinos (active = false) vira []. Se a leitura falhar, devolve {} e vale teams.training_schedule.
+function carregarGradesPorCiclo(teamId) {
+  var out = {};
+  try {
+    var url = SUPABASE_URL + '/rest/v1/team_season_schedules?select=team_id,season,schedule,active' +
+      (teamId ? '&team_id=eq.' + teamId : '');
+    var rows = JSON.parse(UrlFetchApp.fetch(url, {
+      method: 'get', headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY },
+      muteHttpExceptions: true, deadline: FETCH_DEADLINE }).getContentText());
+    if (rows && rows.length) rows.forEach(function(r) {
+      (out[r.team_id] = out[r.team_id] || {})[r.season] = r.active ? (r.schedule || []) : [];
+    });
+  } catch(e) { Logger.log('[WARN carregarGradesPorCiclo] ' + e); }
+  return out;
+}
+
+// Grade que vale num ano: a do ciclo, se existir; senão teams.training_schedule.
+function gradeDoAno(trainingSchedule, gradesDaEquipe, ano) {
+  if (gradesDaEquipe && Object.prototype.hasOwnProperty.call(gradesDaEquipe, ano)) return gradesDaEquipe[ano] || [];
+  return trainingSchedule || [];
+}
+
+function anoAtualBrt() { try { return Number(Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy')); } catch(e) { return NaN; } }
+
+function anoOferta() { var a = anoAtualBrt(); return isNaN(a) ? CICLO_OFERTA : Math.max(a, CICLO_OFERTA); }
+
+// Oferta do ciclo: grades por equipe, primeiro dia de treinos e se a grade por ciclo já existe no banco.
+// Se a migração 067 ainda não foi aplicada (ou a leitura falhar), `ativa` é false e o assistente segue como antes.
+var OFERTA_CACHE = null;
+function ofertaDoCiclo_(force) {
+  if (OFERTA_CACHE && !force) return OFERTA_CACHE;
+  var ano = anoOferta(), grades = carregarGradesPorCiclo(), desde = null, ativa = false;
+  Object.keys(grades).forEach(function(t) { if (Object.prototype.hasOwnProperty.call(grades[t], ano)) ativa = true; });
+  try {
+    var r = JSON.parse(UrlFetchApp.fetch(SUPABASE_URL + '/rest/v1/seasons?year=eq.' + ano + '&select=trainings_from', {
+      method: 'get', headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY },
+      muteHttpExceptions: true, deadline: FETCH_DEADLINE }).getContentText());
+    if (r && r.length && r[0].trainings_from) desde = r[0].trainings_from;
+  } catch(e) { Logger.log('[WARN ofertaDoCiclo_] ' + e); }
+  OFERTA_CACHE = { ano: ano, grades: grades, desde: desde, ativa: ativa };
+  return OFERTA_CACHE;
+}
+
+// A equipe tem treinos no ciclo ofertado? (sem grade por ciclo no banco, toda equipe vale, como antes)
+function equipeNaOferta_(teamId, oferta) {
+  oferta = oferta || ofertaDoCiclo_();
+  if (!oferta.ativa) return true;
+  var g = oferta.grades[teamId];
+  return !!(g && Object.prototype.hasOwnProperty.call(g, oferta.ano) && (g[oferta.ano] || []).length);
+}
+
+// Calcula as 3 próximas datas de treino a partir da grade (JSONB) e da lista de datas bloqueadas.
+// Cada data usa a grade do seu próprio ciclo (gradesDaEquipe: { ano: [slots] }, opcional).
 // Não faz chamadas de rede — recebe os dados já carregados pelo chamador.
-function calcularProximasDatas(trainingSchedule, blockedDates) {
-  if (!trainingSchedule || trainingSchedule.length === 0) return ['-', '-', '-'];
-  var mapaHorarios = {};
-  trainingSchedule.forEach(function(s) { mapaHorarios[s.day] = { start: s.start, end: s.end }; });
+function calcularProximasDatas(trainingSchedule, blockedDates, gradesDaEquipe, desdeISO) {
+  var temGrade = (trainingSchedule && trainingSchedule.length > 0);
+  if (!temGrade && gradesDaEquipe) Object.keys(gradesDaEquipe).forEach(function(k) { if (gradesDaEquipe[k] && gradesDaEquipe[k].length) temGrade = true; });
+  if (!temGrade) return ['-', '-', '-'];
+  var mapasPorAno = {};
+  function mapaDoAno(ano) {
+    if (!mapasPorAno[ano]) {
+      var m = {};
+      gradeDoAno(trainingSchedule, gradesDaEquipe, ano).forEach(function(s) { m[s.day] = { start: s.start, end: s.end }; });
+      mapasPorAno[ano] = m;
+    }
+    return mapasPorAno[ano];
+  }
 
   var meses = ['janeiro','fevereiro','março','abril','maio','junho',
                'julho','agosto','setembro','outubro','novembro','dezembro'];
   var agora = new Date();
   var dataCalculo = new Date(); dataCalculo.setHours(0,0,0,0);
+  // Piso: nenhuma data antes do retorno dos treinos do ciclo ofertado
+  if (desdeISO) { var pd = String(desdeISO).split('-'); var piso = new Date(Number(pd[0]), Number(pd[1]) - 1, Number(pd[2])); if (piso > dataCalculo) dataCalculo = piso; }
   var proximasDatas = []; var contador = 0;
 
   while (proximasDatas.length < 3 && contador < 90) {
     var dia = dataCalculo.getDay();
     var dataStr = Utilities.formatDate(dataCalculo, 'America/Sao_Paulo', 'yyyy-MM-dd');
-    if (mapaHorarios[dia] && blockedDates.indexOf(dataStr) === -1) {
-      var info = mapaHorarios[dia];
+    var info = mapaDoAno(Number(dataStr.slice(0, 4)))[dia];
+    if (info && blockedDates.indexOf(dataStr) === -1) {
       var partes = info.start.split(':');
       var momentoTreino = new Date(dataCalculo.getTime());
       momentoTreino.setHours(parseInt(partes[0]), parseInt(partes[1]), 0, 0);
@@ -904,7 +992,8 @@ function gerarProximasDatasAgendamento(teamId) {
       if (br && br.length) blocked = br.map(function(b) { return b.date; });
     } catch(e) {}
 
-    return calcularProximasDatas(r[0].training_schedule || [], blocked);
+    var of = ofertaDoCiclo_();
+    return calcularProximasDatas(r[0].training_schedule || [], blocked, of.grades[teamId], of.desde);
   } catch(e) { Logger.log('[ERRO gerarProximasDatasAgendamento] ' + e); return ['-', '-', '-']; }
 }
 
@@ -1106,6 +1195,7 @@ function processChatMessage(history, userData) {
         var validacao = validarNomeMenor(bData.equipe, bData.nome_menor);
         var namesIssue = null;
         try { bookingForTeam_(buscarEquipeAgendamento_(bData.equipe),userData.name,bData,userData.whatsapp); } catch(nameError) { namesIssue=nameError.message; }
+        var ofertaIssue = verificarOferta_(bData.equipe, bData.data);
         var positionIssue = null;
         try { var equipeBooking = buscarEquipeAgendamento_(bData.equipe); bookingPositionForTeam_(equipeBooking, equipeBooking.competitive === true ? buscarPosicoesAbertas_(equipeBooking.id) : [], bData.posicao); } catch(positionError) { positionIssue = positionError.message; }
         if (!validacao.valido) {
@@ -1114,6 +1204,8 @@ function processChatMessage(history, userData) {
           tagProcessada = false;
         } else if (namesIssue) {
           botText=namesIssue; fase=FASE.INICIO; tagProcessada=false;
+        } else if (ofertaIssue) {
+          botText=ofertaIssue; fase=FASE.INICIO; tagProcessada=false;
         } else if (positionIssue) {
           botText=positionIssue; fase=FASE.INICIO; tagProcessada=false;
         } else {
