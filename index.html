@@ -58,9 +58,10 @@
 
     .glass-header { background: rgba(255,255,255,0.65); backdrop-filter: blur(32px); -webkit-backdrop-filter: blur(32px); border-bottom: 1px solid rgba(255,255,255,0.3); }
     .dark .glass-header { background: rgba(15,19,50,0.75); border-bottom: 1px solid rgba(255,255,255,0.1); }
-    /* Avaliação no rodapé: mesmo vidro do header; a conversa ganha espaço no fim para não ficar escondida atrás dela. */
-    .glass-footer { background: rgba(255,255,255,0.65); backdrop-filter: blur(32px); -webkit-backdrop-filter: blur(32px); border-top: 1px solid rgba(255,255,255,0.3); }
-    .dark .glass-footer { background: rgba(15,19,50,0.75); border-top: 1px solid rgba(255,255,255,0.1); }
+    /* Avaliação no rodapé: só transparência e desfoque (sem camada de cor por cima); a conversa ganha espaço no fim
+       para não ficar escondida atrás dela. */
+    .glass-footer { background: transparent; backdrop-filter: blur(32px); -webkit-backdrop-filter: blur(32px); border-top: 1px solid rgba(255,255,255,0.3); }
+    .dark .glass-footer { border-top: 1px solid rgba(255,255,255,0.1); }
     #chat-view:has(#chatSurvey:not([hidden])) #chat-history { padding-bottom: var(--survey-h, 8.5rem); }
 
     .glass-input { background: rgba(255,255,255,0.75); backdrop-filter: blur(8px); border: 1px solid rgba(0,0,0,0.1); transition: all 0.3s cubic-bezier(0.16,1,0.3,1); color: #0F1332; }
