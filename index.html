@@ -60,14 +60,21 @@
     .dark .glass-header { background: rgba(15,19,50,0.75); border-bottom: 1px solid rgba(255,255,255,0.1); }
     /* Avaliação no rodapé: só transparência e desfoque (sem camada de cor por cima); a conversa ganha espaço no fim
        para não ficar escondida atrás dela. */
-    .glass-footer { background: transparent; backdrop-filter: blur(32px); -webkit-backdrop-filter: blur(32px); border-top: 1px solid rgba(255,255,255,0.3); }
+    .glass-footer { background: transparent; border-top: 1px solid rgba(255,255,255,0.3); }
+    /* O desfoque fica numa camada própria que perde força até zero na borda de baixo: sem retângulo visível entre a
+       avaliação e o campo de mensagem (o fundo animado volta a ficar nítido aos poucos). */
+    .glass-footer::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+      backdrop-filter: blur(32px); -webkit-backdrop-filter: blur(32px);
+      -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent);
+              mask-image: linear-gradient(to bottom, #000 45%, transparent); }
     .dark .glass-footer { border-top: 1px solid rgba(255,255,255,0.1); }
     /* A conversa se dissolve nos últimos pixels antes do campo de mensagem: o desfoque do rodapé some aos poucos, sem
        linha de corte entre a avaliação e o campo de digitação. */
     #chat-view:has(#chatSurvey:not([hidden])) #chat-history {
       padding-bottom: var(--survey-h, 8.5rem);
-      -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
-              mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+      /* some antes de o desfoque do rodapé perder força (ver .glass-footer::before) */
+      -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--survey-h, 8.5rem) * 0.75), transparent calc(100% - var(--survey-h, 8.5rem) * 0.4));
+              mask-image: linear-gradient(to bottom, #000 calc(100% - var(--survey-h, 8.5rem) * 0.75), transparent calc(100% - var(--survey-h, 8.5rem) * 0.4));
     }
 
     .glass-input { background: rgba(255,255,255,0.75); backdrop-filter: blur(8px); border: 1px solid rgba(0,0,0,0.1); transition: all 0.3s cubic-bezier(0.16,1,0.3,1); color: #0F1332; }
