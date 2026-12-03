@@ -21,8 +21,13 @@ function chatMetricsStart(data) {
 // Mostra a pesquisa apenas em momentos de conclusão: agendamento/reagendamento gravado
 // (o backend só devolve confetti quando a gravação foi confirmada) ou pedido de atendimento humano.
 function chatSurveyShow() {
-  if (CHAT_METRICS && CHAT_HAD_REPLY && !CHAT_RATED && !CHAT_SURVEY_DISMISSED)
-    document.getElementById('chatSurvey').hidden = false;
+  if (!(CHAT_METRICS && CHAT_HAD_REPLY && !CHAT_RATED && !CHAT_SURVEY_DISMISSED)) return;
+  const survey = document.getElementById('chatSurvey'), hist = document.getElementById('chat-history');
+  const noFim = hist.scrollHeight - hist.scrollTop - hist.clientHeight < 80;
+  survey.hidden = false;
+  // A avaliação fica por cima do fim da conversa: reserva a altura dela e mantém a última mensagem visível.
+  document.getElementById('chat-view').style.setProperty('--survey-h', (survey.offsetHeight + 16) + 'px');
+  if (noFim) hist.scrollTop = hist.scrollHeight;
 }
 function chatSurveyDismiss() {
   CHAT_SURVEY_DISMISSED = true;

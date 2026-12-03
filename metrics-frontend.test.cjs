@@ -5,8 +5,9 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 
 function page() {
-  const el = () => ({ hidden: true, textContent: '', classList: { remove() {} }, querySelectorAll: () => [], appendChild() {} });
-  const nodes = { chatSurvey: el(), chatSurveyStatus: el(), waModal: el(), 'chat-history': el() };
+  const el = () => ({ hidden: true, textContent: '', classList: { remove() {} }, querySelectorAll: () => [], appendChild() {},
+    style: { setProperty() {} }, offsetHeight: 120, scrollHeight: 0, scrollTop: 0, clientHeight: 0 });
+  const nodes = { chatSurvey: el(), chatSurveyStatus: el(), waModal: el(), 'chat-history': el(), 'chat-view': el() };
   const calls = [];
   const c = vm.createContext({
     document: { getElementById: id => nodes[id], createElement: el },
