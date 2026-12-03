@@ -60,7 +60,25 @@ function faixaEtaria_(min, max) {
 
 // Pergunta de confirmação do AGENDAMENTO (ou da mudança de data). "Você confirma que é a mãe?" não conta:
 // um "sim" a ela gravava o agendamento antes da pergunta final.
-var PERGUNTA_CONFIRMACAO_RE = /confirma\W*\s+(o|esse|este|a|essa)\s+(agendamento|mudan[cç]a)/i;
+// Também vale o jeito que o modelo às vezes escreve: "Posso confirmar o agendamento?", "Podemos confirmar?".
+var PERGUNTA_CONFIRMACAO_RE = /confirm(a|ar|amos)\W*\s+(o|esse|este|a|essa|seu|sua)\s+(agendamento|mudan[cç]a|nova data)|(posso|podemos|vamos)\s+confirmar(\s+(o|esse|este|seu)\s+agendamento|\s+a\s+(vaga|aula)|\s+para\s+voc[eê])?\s*\?|\bconfirma\s*\?\s*$/im;
+
+// Texto do modelo dizendo que a vaga já está gravada ("Agendamento confirmado!", "confirmado para o dia 13").
+var AFIRMA_GRAVADO_RE = /agendamento[^.!?\n]{0,120}\b(confirmad|registrad|realizad|efetuad)[oa]\b|\b(confirmad|agendad|registrad)[oa]\s+(para|no|na)\s+(o\s+)?dia\b|\bvaga (est[aá] )?garantida\b|tudo certo com o[s]? agendamento/i;
+
+// Resumo montado pelo servidor a partir da tag que chegou antes do "sim": a família vê o que vai ser gravado.
+function resumoParaConfirmar_(json) {
+  var d = {};
+  try { d = JSON.parse(String(json || '').replace(/`{3}json|`{3}/g, '').trim()) || {}; } catch (e) {}
+  // Mesma correção de ano que a gravação faz (o modelo às vezes escreve um ano passado).
+  var iso = d.data ? corrigirAnoFuturo_(sanitizarDataParaISO(d.data)) : '';
+  var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  var linhas = [];
+  if (d.nome_menor && d.nome_menor !== 'null') linhas.push('👉 Atleta: **' + d.nome_menor + '**');
+  if (d.equipe) linhas.push('👉 Turma: **' + d.equipe + '**' + (d.posicao && d.posicao !== 'null' ? ' (' + d.posicao + ')' : ''));
+  if (m) linhas.push('👉 Data: **' + m[3] + '/' + m[2] + '/' + m[1] + ' às ' + m[4] + ':' + m[5] + '**');
+  return (linhas.length ? 'Antes de eu gravar, confira:\n' + linhas.join('\n') + '\n\n' : '') + 'Você **confirma** o agendamento?';
+}
 
 // O agendamento só é gravado depois do "sim": a mensagem anterior do bot pediu a confirmação
 // e a última mensagem do usuário é afirmativa (sem "não").
@@ -78,7 +96,9 @@ function confirmacaoValida_(history) {
   var textoUser = ((ultima.parts && ultima.parts[0] && ultima.parts[0].text) || '')
     .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
   if (/\b(nao|n|negativo|cancela|cancelar|espera|errado|errada)\b/.test(textoUser)) return false;
-  return /\b(sim|s|confirmo|confirmado|confirma|pode|ok|okay|isso|claro|certo|correto|exato|perfeito|beleza|yes|yep|bora|fechado|com certeza|tudo certo)\b/.test(textoUser);
+  // "simm", "siim", "ss", "blz", "aham", "uhum", "👍", "✅" são respostas reais de WhatsApp
+  if (/^[\s👍✅👌🙏😊🙂😉👏🥰❤️!.]+$/u.test(textoUser) && /[👍✅👌]/u.test(textoUser)) return true;
+  return /\b(s+i+m+|s+|confirmo|confirmado|confirma|pode|ok+|okay|isso|claro|certo|correto|exato|perfeito|beleza|blz|yes|yep|bora|fechado|fechou|fecho|feito|com certeza|tudo certo|aham|uhum|show|marca|manda ver|pode ir|partiu|top|joia|demorou)\b/.test(textoUser);
 }
 
 // =======================================================================
@@ -504,9 +524,13 @@ function obterAgendamentosDoTelefone(whatsapp) {
 // ou mais atletas. O controle (quem já foi agendado, dados do responsável, convite para o próximo)
 // fica no servidor, porque o modelo só recebe as últimas mensagens da conversa.
 var LIMITE_DIARIO_FAMILIA = 40;
-var CONVITE_PROXIMO_ATLETA = 'Quer agendar mais um atleta agora? É só me dizer o nome completo e a idade dele(a). Se era só isso, está tudo certo! 🏐';
-var INICIO_PROXIMO_ATLETA = 'Claro! Vamos agendar mais um atleta. Qual o nome completo e a idade dele(a)? 🏐';
-var SINAL_VARIOS_ATLETAS = /\b(dois|duas|tr[eê]s|quatro|2|3|4)\s+(filh|crian|menin|garot|atletas|pequen)|\b(trig[eê]me|g[eê]me)|\b(meus|minhas)\s+(filh|crian|menin)|\boutr[oa]\s+(filh|crian|menin|atleta)|\birm[aã]o?s\b|\birm[aã]o?\s+del[ea]\b|\b(os dois|as duas|ambos|ambas)\b|\bmais (um|uma) (filh|crian|atleta)/i;
+// Uma pergunta só (nada de "nome completo e idade" juntos). O que a família já contou do próximo atleta
+// (idade, sexo) o modelo reaproveita; ele só pergunta o que faltar.
+var CONVITE_PROXIMO_ATLETA = 'Quer agendar mais um atleta agora? Se era só isso, está tudo certo! 🏐';
+var INICIO_PROXIMO_ATLETA = 'Claro! Vamos agendar mais um atleta. Qual a idade dele(a)? 🏐';
+// Textos antigos, que ainda podem estar no histórico de conversas abertas antes da mudança
+var CONVITES_ANTIGOS = ['É só me dizer o nome completo e a idade dele(a).', 'Qual o nome completo e a idade dele(a)?'];
+var SINAL_VARIOS_ATLETAS = /\b(dois|duas|tr[eê]s|quatro|2|3|4)\s+(filh|crian|menin|garot|atletas|pequen)|\b(trig[eê]me|g[eê]me)|\b(meus|minhas|os|as|pros|pras|pr[oa]s meus|pr[oa]s minhas)\s+(filh|crian|menin|garot|pequen)[a-zçãõáéí]*s\b|\boutr[oa]\s+(filh|crian|menin|atleta)|\birm[aã]o?s\b|\birm[aã]o?\s+del[ea]\b|\b(os|as|pros|pras|meus|minhas) (dois|duas|tr[eê]s|2|3)\b|\b(ambos|ambas)\b|\bmais (um|uma) (filh|crian|atleta)|\bfilha\b[\s\S]*\bfilho\b|\bfilho\b[\s\S]*\bfilha\b|\b(ela|ele|um|uma)\s+(tem\s+)?\d{1,2}\b[\s\S]*\b(e|o|a)\s+(ele|ela|outr[oa])\b|\bmais (velh|nov)[oa]\b[\s\S]*\bmais (velh|nov)[oa]\b|\b(tenho|s[aã]o)\s+(dois|duas|tr[eê]s|2|3)\b/i;
 
 function nomeAtletaTryout_(t) { return String((t && (t.minor_name || t.name)) || '').trim(); }
 
@@ -527,7 +551,9 @@ function quantidadeAtletasCitada_(texto) {
   var t = consentName_(texto);
   if (/\b(quatro|4)\s+(filh|crian|menin|garot|atletas)/.test(t)) return 4;
   if (/\b(tres|3)\s+(filh|crian|menin|garot|atletas)|trigeme/.test(t)) return 3;
-  if (/\b(dois|duas|2)\s+(filh|crian|menin|garot|atletas)|\bgeme|\b(os dois|as duas|ambos|ambas)\b/.test(t)) return 2;
+  if (/\b(dois|duas|2)\s+(filh|crian|menin|garot|atletas)|\bgeme|\b(os|as|pros|pras|meus|minhas|tenho|sao) (dois|duas|2)\b|\b(ambos|ambas)\b/.test(t)) return 2;
+  // "minha filha e meu filho", "ela tem 12 e ele 16", "um tem 12 e o outro 16": dois atletas
+  if (/\bfilha\b.*\bfilho\b|\bfilho\b.*\bfilha\b|\b(ela|ele|um|uma)\s+(tem\s+)?\d{1,2}\b.*\b(e|o|a)\s+(ele|ela|outr[oa])\b|\bmais (velh|nov)[oa]\b.*\bmais (velh|nov)[oa]\b/.test(t)) return 2;
   return null;
 }
 
@@ -551,7 +577,8 @@ function estadoFamilia_(history, ativos) {
     var txt = textoMensagem_(history[i]);
     if (history[i].role === 'user') {
       if (sinalVariosAtletas_(txt)) { pediu = true; quantidade = quantidadeAtletasCitada_(txt) || quantidade; }
-    } else if (txt.indexOf(CONVITE_PROXIMO_ATLETA) >= 0 || txt.indexOf(INICIO_PROXIMO_ATLETA) >= 0) {
+    } else if (txt.indexOf(CONVITE_PROXIMO_ATLETA) >= 0 || txt.indexOf(INICIO_PROXIMO_ATLETA) >= 0 ||
+               CONVITES_ANTIGOS.some(function(a) { return txt.indexOf(a) >= 0; })) {
       pediu = true; ultimoConvite = i;
     }
   }
@@ -582,6 +609,19 @@ function conviteRecente_(mensagem, distancia) {
   var ts = mensagem && mensagem.timestamp ? Date.parse(mensagem.timestamp) : NaN;
   if (!isNaN(ts)) return Date.now() - ts <= CONVITE_VALIDADE_MS;
   return distancia <= 30;
+}
+
+// O modelo recebe só as últimas MAX_HISTORY_MSGS mensagens. O que a família disse antes (idades, sexo, nomes,
+// "a de 12 é menina") não pode sumir: o começo da conversa vai resumido no prompt. Tudo o que o usuário escreveu
+// entra inteiro; as falas do bot entram encurtadas, só para dar sentido a respostas como "12" ou "sim".
+function blocoConversaAnterior_(anteriores) {
+  if (!anteriores || !anteriores.length) return '';
+  var linhas = anteriores.slice(-80).map(function(m) {
+    var t = textoMensagem_(m).replace(/\[(BOOKING|REAGENDAR)\][\s\S]*?\[\/\1\]/g, '').replace(/\s+/g, ' ').trim();
+    return m.role === 'user' ? 'Usuário: ' + t.slice(0, 400) : 'Bot: ' + t.slice(0, 160) + (t.length > 160 ? '…' : '');
+  });
+  return '🧠 INÍCIO DESTA CONVERSA (mensagens que já saíram do histórico abaixo; o que o usuário informou aqui CONTINUA VALENDO — idades, sexo, nomes e escolhas. NÃO pergunte de novo):\n' +
+    linhas.join('\n') + '\n\n';
 }
 
 // Bloco curto, só nas conversas de famílias com mais de um atleta.
@@ -1385,8 +1425,9 @@ function processChatMessage(history, userData) {
   var isAgendamentoAtivo = ativos.length > 0;
   // Novo agendamento: ninguém ativo, ou a família está agendando mais um atleta.
   var modoNovo           = !isAgendamentoAtivo || familia.proximo;
-  var systemInstruction  = montarPromptMestre(userData, hoje, modoNovo ? null : ativos, familia, ativos);
   var historyParaGemini  = history.length > MAX_HISTORY_MSGS ? history.slice(history.length - MAX_HISTORY_MSGS) : history;
+  var systemInstruction  = montarPromptMestre(userData, hoje, modoNovo ? null : ativos, familia, ativos,
+    history.slice(0, history.length - historyParaGemini.length));
 
   var payload = {
     system_instruction: { parts: [{ text: systemInstruction }] },
@@ -1414,7 +1455,12 @@ function processChatMessage(history, userData) {
       // O modelo emitiu a tag antes do "sim" do usuário: não grava, mantém só a pergunta de confirmação.
       bookingDescartado = true;
       botText = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').trim();
-      if (!PERGUNTA_CONFIRMACAO_RE.test(botText)) botText += '\n\nVocê **confirma** o agendamento?';
+      // Caso real (…0008): o modelo pulou a pergunta, disse "Agendamento ... confirmado" e emitiu a tag. Nada foi
+      // gravado, mas a família leu "confirmado". O servidor troca o texto pelo resumo da tag + a pergunta.
+      // Se o modelo só está pedindo outro dado (ex.: o nome do atleta), mantém o pedido, sem uma segunda pergunta.
+      if (AFIRMA_GRAVADO_RE.test(botText) || botText.indexOf('?') < 0) {
+        if (!PERGUNTA_CONFIRMACAO_RE.test(botText) || AFIRMA_GRAVADO_RE.test(botText)) botText = resumoParaConfirmar_(bookingMatch[1]);
+      }
       fase = FASE.CONFIRMACAO;
     } else if (bookingMatch && modoNovo) {
       tagProcessada = true;
@@ -1451,7 +1497,9 @@ function processChatMessage(history, userData) {
             fase = FASE.CONCLUIDO;
             // Família com mais de um atleta: o servidor convida para o próximo (texto fixo, sem custo de modelo),
             // até chegar à quantidade que a família informou.
-            if (familia.pediu && !(familia.quantidade && ativos.length + 1 >= familia.quantidade)) textoFinalFamilia = '\n\n' + CONVITE_PROXIMO_ATLETA;
+            // Se o modelo já passou para o próximo atleta (fez uma pergunta), o convite seria uma segunda pergunta.
+            var jaContinuou = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').indexOf('?') >= 0;
+            if (familia.pediu && !jaContinuou && !(familia.quantidade && ativos.length + 1 >= familia.quantidade)) textoFinalFamilia = '\n\n' + CONVITE_PROXIMO_ATLETA;
           } else {
             botText = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').trim();
             botText += '\n\n⚠️ Houve um problema técnico ao registrar sua vaga. Por favor, tente confirmar novamente. Se o erro persistir, acesse nosso [WhatsApp](https://wa.me/5541999147597) para concluir manualmente.';
@@ -1463,7 +1511,7 @@ function processChatMessage(history, userData) {
         botText = 'Não consegui processar os dados do agendamento. Pode repetir sua confirmação? 🏐';
         fase = FASE.CONFIRMACAO;
       }
-      botText = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').trim() + textoFinalFamilia;
+      botText = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').replace(/\n{3,}/g, '\n\n').trim() + textoFinalFamilia;
     }
 
     // --- [OUTRO_ATLETA]: quem já tem agendamento pediu para agendar mais um atleta ---
@@ -1510,6 +1558,13 @@ function processChatMessage(history, userData) {
       }
     }
 
+    // O modelo disse que agendou, mas nada foi gravado nesta resposta e o usuário não confirmou: não deixa a família
+    // sair achando que a vaga está garantida.
+    if (!tagProcessada && !bookingDescartado && modoNovo && !confirmacaoValida_(history) && AFIRMA_GRAVADO_RE.test(botText) && !PERGUNTA_CONFIRMACAO_RE.test(botText)) {
+      botText = 'Quase lá! Ainda **não gravei** essa vaga. Para eu gravar, você **confirma** o agendamento?';
+      fase = FASE.CONFIRMACAO;
+    }
+
     if (!tagProcessada && !bookingDescartado && !isAgendamentoAtivo && fase !== FASE.CONCLUIDO) fase = FASE.INICIO;
 
     var pendingGuardian = !BOOKING_LAST_RESULT && infoAgendamento && infoAgendamento.status === 'PENDING' && infoAgendamento.minor_name;
@@ -1534,8 +1589,9 @@ function processChatMessage(history, userData) {
 // =======================================================================
 // ativosParaReagendar: agendamentos ativos quando a conversa é de reagendamento (null = novo agendamento).
 // familia/ativos: só acrescentam texto quando a família disse que são vários atletas.
-function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos) {
+function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos, anteriores) {
   var quadro = obterQuadroDoSupabase();
+  var conversaAnterior = blocoConversaAnterior_(anteriores);
   // Compatível com a chamada antiga (um agendamento só).
   if (ativosParaReagendar && !Array.isArray(ativosParaReagendar)) ativosParaReagendar = [ativosParaReagendar];
   var infoAgendamento = ativosParaReagendar && ativosParaReagendar.length ? ativosParaReagendar[0] : null;
@@ -1550,7 +1606,7 @@ function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos
       '[REAGENDAR]{"id":"ID","equipe":"NOME","data":"YYYY-MM-DDTHH:mm","local":"LOCAL"}[/REAGENDAR]\n' +
       'Se ele quiser agendar OUTRO atleta, responda somente: [OUTRO_ATLETA]\n\n' +
       '✍️ FORMATAÇÃO OBRIGATÓRIA: NUNCA use asterisco solto (*) ou cerquilha (#). Use 👉 antes de cada data ou opção listada. Negrito = **texto**, itálico = _texto_, sublinhado = __texto__. Use emojis com moderação.\n\n' +
-      '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
+      conversaAnterior + '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
   }
 
   if (infoAgendamento) {
@@ -1562,7 +1618,7 @@ function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos
       '[REAGENDAR]{"id":"' + infoAgendamento.id + '","equipe":"NOME","data":"YYYY-MM-DDTHH:mm","local":"LOCAL"}[/REAGENDAR]\n' +
       'Se ele quiser agendar OUTRO atleta, responda somente: [OUTRO_ATLETA]\n\n' +
       '✍️ FORMATAÇÃO OBRIGATÓRIA: NUNCA use asterisco solto (*) ou cerquilha (#). Use 👉 antes de cada data ou opção listada. Negrito = **texto**, itálico = _texto_, sublinhado = __texto__. Use emojis com moderação.\n\n' +
-      '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
+      conversaAnterior + '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
   }
 
   return 'Você é o Assistente Virtual da Apollo Voleibol. Você realiza os agendamentos AQUI e AGORA.\n' +
@@ -1579,25 +1635,33 @@ function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos
     '2. Valores de mensalidade são informados EXCLUSIVAMENTE de forma presencial. Nunca fale de preços.\n' +
     '3. Se o usuário quiser agendar para uma CRIANÇA/ADOLESCENTE, você NÃO PODE sugerir equipe sem antes saber a IDADE do menor.\n' +
     '4. EQUIPES COMPETITIVAS (marcadas no QUADRO) só agendam para uma POSIÇÃO ABERTA (levantador, oposto, líbero, central ou ponteiro). Ofereça SOMENTE as posições listadas em "POSIÇÕES ABERTAS". Se a equipe estiver com AGENDAMENTO FECHADO, NÃO agende: explique com gentileza e ofereça outra equipe adequada, se houver. Nunca invente posição nem prometa vaga. SÓ fale de posição quando o QUADRO mostrar a linha "EQUIPE COMPETITIVA: SIM" para a equipe escolhida; se essa linha NÃO existir, NÃO pergunte nem mencione posições, NÃO diga que a equipe é competitiva e use "posicao":null.\n' +
-    '5. SEXO DA EQUIPE: cada equipe do QUADRO tem a linha "SEXO". Equipe FEMININO só recebe meninas/mulheres; equipe MASCULINO só recebe meninos/homens; MISTO recebe ambos. NUNCA ofereça a um menino uma equipe FEMININO nem a uma menina uma equipe MASCULINO. Se não souber o sexo do atleta (ex.: "meu filho" = menino, "minha filha" = menina; na dúvida, pergunte), descubra antes de listar equipes.\n' +
-    '6. A tag [BOOKING] NUNCA pode sair na mesma resposta em que você pergunta "Você confirma o agendamento?". Primeiro pergunte e ESPERE a resposta do usuário; só emita a tag na resposta seguinte, depois do "Sim". O sistema descarta a tag emitida antes da confirmação.\n\n' +
+    '5. SEXO DA EQUIPE: cada equipe do QUADRO tem a linha "SEXO". Equipe FEMININO só recebe meninas/mulheres; equipe MASCULINO só recebe meninos/homens; MISTO recebe ambos. NUNCA ofereça a um menino uma equipe FEMININO nem a uma menina uma equipe MASCULINO.\n' +
+    '   Descubra o sexo de CADA atleta pelas pistas: "ela"/"ele", "filha"/"filho", "menina"/"menino", "moleque"/"guri"/"garoto", "mocinha"/"garota", "a mais velha"/"o mais novo", "dela"/"dele" e pelo nome. Com uma pista dessas, NÃO pergunte o sexo. Atenção: "meus filhos", "as crianças", "os dois", "um tem 12 e o outro 16" NÃO dizem o sexo (o masculino em português também vale para meninas). Nesses casos NÃO suponha: se as equipes da idade forem de sexos diferentes, pergunte, por exemplo: "O de 12 anos é menino ou menina?". Se todas as equipes da idade forem MISTO, não precisa perguntar.\n' +
+    '6. A tag [BOOKING] NUNCA pode sair na mesma resposta em que você pergunta "Você confirma o agendamento?". Primeiro pergunte e ESPERE a resposta do usuário; só emita a tag na resposta seguinte, depois do "Sim". O sistema descarta a tag emitida antes da confirmação.\n' +
+    '7. UMA PERGUNTA POR MENSAGEM. Nunca peça dois dados na mesma mensagem (ex.: NÃO peça "o nome do atleta e o seu nome" juntos). As pessoas respondem aos poucos, em mensagens curtas e incompletas: pegue o que vier, guarde e pergunte só o que falta.\n' +
+    '8. NÃO PERGUNTE DE NOVO o que já foi dito em QUALQUER ponto da conversa (inclusive no bloco "INÍCIO DESTA CONVERSA"). Antes de cada resposta, reveja a conversa e monte para si a ficha de cada atleta: idade, sexo, nome completo, equipe, posição e data. Se o usuário se corrigir ("ele tem 15... não, 16"), vale a informação mais recente. Se a resposta for curta ("12", "sou", "a de 12"), interprete pela sua última pergunta. Se o usuário fizer uma pergunta no meio (endereço, horário, preço), responda curto e volte à pergunta pendente.\n' +
+    '9. O NOME de quem está conversando é "' + (userData && userData.name ? userData.name : '') + '" (veio da tela inicial). NUNCA peça o nome de quem conversa. Se for adulto agendando para si, use esse nome. Se for pai/mãe agendando o filho, esse é o nome do responsável.\n\n' +
     '📋 MÁQUINA DE PASSOS (Siga estritamente esta ordem para Novos Agendamentos):\n' +
     'PASSO 1 (IDADE): Se o usuário disser que é para filho/filha/criança, pergunte: "Qual a idade dele(a)?". Só avançe após a resposta.\n' +
-    'PASSO 2 (EQUIPE): Sabendo a idade (ou se for adulto), apresente as opções de Turmas adequadas do QUADRO, filtrando pela IDADE e pelo SEXO do atleta (linha "SEXO" de cada equipe). Peça para o usuário escolher UMA.\n' +
+    'PASSO 2 (EQUIPE): Sabendo a idade (ou se for adulto), apresente as opções de Turmas adequadas do QUADRO, filtrando pela IDADE e pelo SEXO do atleta (linha "SEXO" de cada equipe). Ofereça SOMENTE turmas cuja linha "IDADES" inclui a idade do atleta (ex.: 16 anos NÃO entra em "9 a 14 anos"); nunca liste uma turma fora da faixa, nem com ressalva. Peça para o usuário escolher UMA.\n' +
     'PASSO 2B (POSIÇÃO, só equipe competitiva): pergunte para qual das POSIÇÕES ABERTAS da equipe a pessoa quer ser avaliada e deixe claro que a avaliação será SOMENTE para essa posição. Se a posição que ela quer não estiver aberta, informe quais estão e peça para escolher uma delas.\n' +
     'PASSO 3 (DADOS): A categoria e idade da EQUIPE escolhida definem os campos.\n' +
     '- Turma adulta: use o nome do próprio atleta, nome_menor:null; não peça responsável.\n' +
-    '- Turma de menores: um menor de idade NUNCA pode ser agendado sem os dados do responsável legal maior de idade. Pergunte primeiro: "Você é o pai, mãe ou responsável legal do atleta?".\n' +
-    '  • Se SIM (quem_agenda: RESPONSAVEL): peça o NOME COMPLETO DO ATLETA, confirme o NOME COMPLETO de quem conversa (o responsável) e a relação (pai/mãe ou responsável legal). O WhatsApp do responsável é o número desta conversa: ' + (userData && userData.whatsapp ? userData.whatsapp : '(o mesmo deste chat)') + '. Use "whatsapp_responsavel":null na tag. NUNCA use o TELEFONE de um técnico do QUADRO (nem nenhum outro número) como contato do responsável ou do atleta.\n' +
-    '  • Se NÃO (é o próprio atleta ou outra pessoa; quem_agenda: ATLETA): peça o NOME COMPLETO DO ATLETA, o NOME COMPLETO DO PAI/MÃE OU RESPONSÁVEL LEGAL, o WHATSAPP DO RESPONSÁVEL com DDD (diferente do número desta conversa) e a relação. Explique com gentileza que, por ser menor de idade, o agendamento fica no nome do responsável e os avisos vão para o WhatsApp dele.\n' +
-    '  • Faça uma pergunta por vez. Não aceite nomes iguais para atleta e responsável, apelidos ou dados inventados. Sem esses dados, não avance para as datas.\n' +
+    '- Turma de menores: um menor de idade NUNCA pode ser agendado sem os dados do responsável legal maior de idade. Descubra quem está conversando:\n' +
+    '  a) Disse "meu filho", "minha filha", "meus filhos": é o pai/mãe. NÃO pergunte (quem_agenda RESPONSAVEL, relacao PAI_MAE).\n' +
+    '  b) Avó/avô, tio/tia, padrasto/madrasta, irmão adulto ou outro adulto ("meus netos", "meu sobrinho"): pergunte UMA vez "Você é o(a) responsável legal por ele(a)?". Se responder que sim ("sou", "sou eu que cuido", "tenho a guarda"), é quem_agenda RESPONSAVEL com relacao RESPONSAVEL_LEGAL: siga como no caso do pai/mãe, com o WhatsApp DESTA conversa. Se não for, siga o caso ATLETA abaixo (pedindo os dados do pai/mãe).\n' +
+    '  c) Só é quem_agenda ATLETA quando o próprio menor está conversando ("eu tenho 15 anos", "quero jogar") ou quando o adulto disse que NÃO é o responsável.\n' +
+    '  O WhatsApp de quem conversa JÁ É CONHECIDO (' + (userData && userData.whatsapp ? userData.whatsapp : 'o número deste chat') + '): NUNCA peça esse número nem diga que precisa de "outro número" a um pai, mãe ou responsável legal que está conversando.\n' +
+    '  • Se é o responsável conversando (quem_agenda: RESPONSAVEL): peça SOMENTE o NOME COMPLETO DO ATLETA (nome e sobrenome; se vier só o primeiro nome, peça o sobrenome). O responsável é quem conversa: nome_responsavel = "' + (userData && userData.name ? userData.name : '') + '"; não peça esse nome. O WhatsApp do responsável é o número desta conversa: ' + (userData && userData.whatsapp ? userData.whatsapp : '(o mesmo deste chat)') + '. Use "whatsapp_responsavel":null na tag. NUNCA use o TELEFONE de um técnico do QUADRO (nem nenhum outro número) como contato do responsável ou do atleta.\n' +
+    '  • Se é o próprio menor ou um adulto que NÃO é o responsável (quem_agenda: ATLETA): peça o NOME COMPLETO DO ATLETA, o NOME COMPLETO DO PAI/MÃE OU RESPONSÁVEL LEGAL, o WHATSAPP DO RESPONSÁVEL com DDD (diferente do número desta conversa) e a relação. Explique com gentileza que, por ser menor de idade, o agendamento fica no nome do responsável e os avisos vão para o WhatsApp dele.\n' +
+    '  • Faça uma pergunta por vez, nesta ordem: nome completo do atleta → nome completo do responsável → WhatsApp do responsável → relação. Não aceite nomes iguais para atleta e responsável, apelidos ou dados inventados. Sem esses dados, não avance para as datas.\n' +
     'PASSO 4 (DATAS): Mostre as "Datas Disponíveis" apenas da equipe escolhida. Peça para escolher UMA data.\n' +
-    'PASSO 5 (PERGUNTA DE CONFIRMAÇÃO): Quando ele escolher a data, resuma (Equipe, Posição se houver, Data, Horário e Nome) e PERGUNTE EXPLICITAMENTE: "Você confirma o agendamento?". (É PROIBIDO usar as palavras "confirmado" ou "registrado" nesta etapa, e É PROIBIDO incluir a tag [BOOKING] nesta resposta. Termine a mensagem na pergunta e aguarde).\n' +
+    'PASSO 5 (PERGUNTA DE CONFIRMAÇÃO): Quando ele escolher a data, resuma (Equipe, Posição se houver, Data, Horário e Nome) e PERGUNTE EXPLICITAMENTE: "Você confirma o agendamento?". (É PROIBIDO usar as palavras "confirmado", "registrado", "agendado" ou "alterado" nesta etapa — nada está gravado ainda —, e É PROIBIDO incluir a tag [BOOKING] nesta resposta. Termine a mensagem na pergunta e aguarde).\n' +
     'Para turma de menores, o resumo inclui o nome do atleta, o nome do responsável e o WhatsApp do responsável.\n' +
     'PASSO 6 (TAG FINAL): APENAS se o usuário respondeu "Sim" ou confirmou no Passo 5, comemore dizendo "Agendamento confirmado!". Coloque OBRIGATORIAMENTE esta tag no final da sua resposta:\n' +
     '[BOOKING]{"equipe":"NOME DA EQUIPE","data":"YYYY-MM-DDTHH:mm","local":"Local","nome_menor":"Nome Sobrenome ou null","quem_agenda":"RESPONSAVEL ou ATLETA ou null","nome_responsavel":"Nome completo do responsavel ou null","whatsapp_responsavel":"DDD e numero do responsavel ou null","relacao":"PAI_MAE ou RESPONSAVEL_LEGAL ou null","posicao":"Levantador, Oposto, Líbero, Central, Ponteiro ou null (null só se a equipe NÃO for competitiva)"}[/BOOKING]\n\n' +
     (familia && familia.pediu ? blocoFamilia_(ativos) : '') +
-    '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
+    conversaAnterior + '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
 }
 
 // =======================================================================

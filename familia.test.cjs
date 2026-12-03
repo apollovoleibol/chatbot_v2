@@ -248,3 +248,53 @@ test('família que já agendou a quantidade que disse volta ao reagendamento', (
   const h = [msg('user', 'tenho dois filhos'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'Pedro Souza'), msg('model', 'Agendamento confirmado!'), msg('user', 'quero reagendar a Ana')];
   assert.equal(c.estadoFamilia_(h, [pedro, ana]).proximo, false);
 });
+
+// Casos dos testes reais de 03/12/2026 (conversas picadas, …0006 e …0007)
+test('real: tag BOOKING junto com o pedido do nome do filho não grava nem ganha um segundo "confirma?"', () => {
+  const c = scope();
+  const pedeNome = 'Como ele é menor de idade, o agendamento será feito em seu nome. Por favor, informe o **nome completo** do seu filho?';
+  const { r, writes } = chat(c, { history: [msg('user', 'meus filhos'), msg('model', 'Qual turma?'), msg('user', 'a masculina')], gemini: pedeNome + ' ' + tag('null').replace('Agendamento confirmado! ', ''), ativos: [] });
+  assert.equal(writes.length, 0); assert.equal(r.text, pedeNome); assert.doesNotMatch(r.text, /confirma\*\* o agendamento/);
+});
+
+test('real: o modelo já passou para o próximo filho; o servidor não acrescenta o convite (seriam duas perguntas)', () => {
+  const c = scope();
+  const continua = 'Agendamento confirmado! 🏐\n\n\n\nAgora o seu filho de 16 anos. Qual dessas turmas você prefere para ele? ' + tag('Ana Souza').replace('Agendamento confirmado! ', '');
+  const { r, writes } = chat(c, { history: [msg('user', 'um tem 12 e o outro 16'), ...CONFIRMA], gemini: continua, ativos: [] });
+  assert.equal(writes.length, 1);
+  assert.ok(!r.text.includes(c.CONVITE_PROXIMO_ATLETA));
+  assert.doesNotMatch(r.text, /\n{3,}/, 'sem linhas em branco sobrando');
+});
+
+test('real: avó responsável legal conversa com o próprio número; prompt não pede o WhatsApp de quem conversa', () => {
+  const c = scope();
+  const p = c.montarPromptMestre({ name: 'Sonia Ribeiro', whatsapp: '11900000007' }, '2026-12-03', null);
+  assert.match(p, /"meus netos"/); assert.match(p, /Você é o\(a\) responsável legal por ele\(a\)\?/);
+  assert.match(p, /relacao RESPONSAVEL_LEGAL/);
+  assert.match(p, /JÁ É CONHECIDO \(11900000007\): NUNCA peça esse número/);
+  assert.match(p, /"agendado" ou "alterado" nesta etapa/);
+  // e o servidor aceita: responsável legal, telefone desta conversa
+  const b = c.bookingForTeam_({ id: 't', name: 'Escolinha C', category: 'Escolinha', age_min: 9 }, 'Sonia Ribeiro',
+    { quem_agenda: 'RESPONSAVEL', nome_menor: 'Beatriz Ribeiro Santos', relacao: 'RESPONSAVEL_LEGAL' }, '11900000007');
+  assert.equal(b.name, 'Sonia Ribeiro'); assert.equal(b.booking_consent.guardianPhone, '11900000007'); assert.equal(b.booking_consent.guardianRelationship, 'LEGAL_GUARDIAN');
+});
+
+test('real (…0008): o modelo diz "confirmado" sem perguntar; nada é gravado e o servidor pergunta com o resumo da tag', () => {
+  const c = scope();
+  const falso = 'Perfeito, Sonia! Agendamento do **Lucas Ribeiro Santos** para a **Pré-equipe** confirmado para o dia **13 de fevereiro**.\n\nTudo certo com os agendamentos dos seus netos! Posso ajudar em algo mais? ' +
+    '[BOOKING]{"equipe":"Pré-equipe","data":"2027-02-13T12:30","local":"x","nome_menor":"Lucas Ribeiro Santos","quem_agenda":"RESPONSAVEL","relacao":"RESPONSAVEL_LEGAL","posicao":null}[/BOOKING]';
+  const hist = [msg('user', 'meus netos'), msg('model', 'Qual dessas datas você prefere para o Lucas?'), msg('user', 'entao dia 13')];
+  const { r, writes } = chat(c, { history: hist, gemini: falso, ativos: [] });
+  assert.equal(writes.length, 0); assert.equal(r.confetti, false);
+  assert.doesNotMatch(r.text, /confirmado|Tudo certo/);
+  assert.match(r.text, /Lucas Ribeiro Santos/); assert.match(r.text, /Pré-equipe/); assert.match(r.text, /13\/02\/2027 às 12:30/);
+  assert.match(r.text, /confirma\*\* o agendamento\?$/);
+  // e o "sim" seguinte vale como confirmação
+  assert.equal(c.confirmacaoValida_([msg('model', r.text), msg('user', 'sim')]), true);
+  // sem a tag, a mesma frase também não passa
+  const semTag = chat(c, { history: hist, gemini: falso.replace(/\[BOOKING\][\s\S]*$/, ''), ativos: [] });
+  assert.equal(semTag.writes.length, 0); assert.match(semTag.r.text, /não gravei/);
+  // resumo "Agendado para o dia 13 ... Você confirma o agendamento?" (sem tag) fica como está
+  const resumo = 'Agendado para o dia **13 de fevereiro**.\n\nVocê confirma o agendamento?';
+  assert.equal(chat(c, { history: hist, gemini: resumo, ativos: [] }).r.text, resumo);
+});
