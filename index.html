@@ -443,14 +443,17 @@
       </div>
     </div>
 
-    <header id="mainHeader" class="glass-header absolute top-0 left-0 w-full px-5 py-3 flex justify-between items-center z-[60]">
-      <div class="flex items-center gap-3 min-w-0">
-        <img class="sign-light h-10 w-auto shrink-0" src="assets/assinatura-azul.png" alt="Apollo">
-        <img class="sign-dark h-10 w-auto shrink-0" src="assets/assinatura-branca.png" alt="" aria-hidden="true">
-        <h1 id="headerTitle" class="sr-only">Assistente Apollo</h1>
-        <div id="headerSubtitleContainer" style="cursor:pointer;" class="flex items-center gap-2 bg-black/10 dark:bg-white/15 px-3 py-1.5 rounded-[20px] transition-all active:opacity-70">
-          <span id="headerDot" class="w-1.5 h-1.5 rounded-full bg-[#25D366] shadow-[0_0_8px_#25D366]"></span>
-          <span id="headerSubtitle" class="text-apollo-navy dark:text-white text-[10px] font-bold tracking-widest uppercase">WHATSAPP</span>
+    <header id="mainHeader" class="glass-header absolute top-0 left-0 w-full px-5 py-4 flex justify-between items-center z-[60]">
+      <div class="flex items-center gap-3">
+        <div class="logo-header-circle flex items-center justify-center">
+          <img src="https://i.imgur.com/TPTVLAJ.png" alt="Apollo" onerror="this.style.display='none';this.parentElement.innerHTML='<span style=\'color:#EE4036;font-weight:800;\'>A</span>'">
+        </div>
+        <div class="flex flex-col">
+          <h1 id="headerTitle" class="font-bold text-apollo-navy dark:text-white text-[15px] tracking-tight">Assistente Apollo</h1>
+          <div id="headerSubtitleContainer" style="cursor:pointer;" class="flex items-center gap-2 mt-0.5 bg-black/5 dark:bg-white/10 px-2.5 py-1 rounded-[20px] transition-all active:opacity-70">
+            <span id="headerDot" class="w-1.5 h-1.5 rounded-full bg-[#25D366] shadow-[0_0_8px_#25D366]"></span>
+            <span id="headerSubtitle" class="text-apollo-navy/70 dark:text-white/80 text-[10px] font-bold tracking-widest uppercase">WHATSAPP</span>
+          </div>
         </div>
       </div>
       <button id="themeToggle" class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors">
@@ -593,7 +596,7 @@
         </div>
       </div>
 
-      <button type="button" id="btnSeusAtletas" class="hidden absolute top-[72px] left-4 z-[55] items-center gap-1 px-3 py-1.5 rounded-full bg-white/90 dark:bg-[#1a1e3d]/90 shadow text-[12px] font-semibold text-apollo-navy dark:text-white">
+      <button type="button" id="btnSeusAtletas" class="hidden absolute top-[84px] left-4 z-[55] items-center gap-1 px-3 py-1.5 rounded-full bg-white/90 dark:bg-[#1a1e3d]/90 shadow text-[12px] font-semibold text-apollo-navy dark:text-white">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
         Seus atletas
       </button>
