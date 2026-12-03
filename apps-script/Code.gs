@@ -481,11 +481,15 @@ var SINAL_VARIOS_ATLETAS = /\b(dois|duas|tr[eê]s|quatro|2|3|4)\s+(filh|crian|me
 
 function nomeAtletaTryout_(t) { return String((t && (t.minor_name || t.name)) || '').trim(); }
 
-// Mesmo atleta: primeiro nome igual e o último também (tolera nome do meio a mais ou a menos).
+// Mesmo atleta: nomes iguais, ou o nome mais curto inteiro dentro do mais longo com o mesmo primeiro e último nome
+// ("Pedro Souza" = "Pedro Henrique Souza"). Irmãos com nome composto continuam diferentes ("Ana Clara" x "Ana Luiza").
 function mesmoAtleta_(a, b) {
   var x = consentName_(a).split(' ').filter(Boolean), y = consentName_(b).split(' ').filter(Boolean);
   if (!x.length || !y.length) return false;
-  return x[0] === y[0] && x[x.length - 1] === y[y.length - 1];
+  if (x.join(' ') === y.join(' ')) return true;
+  if (x[0] !== y[0] || x[x.length - 1] !== y[y.length - 1]) return false;
+  var curto = x.length <= y.length ? x : y, longo = curto === x ? y : x;
+  return curto.every(function(t) { return longo.indexOf(t) >= 0; }) && curto.length < longo.length;
 }
 
 function sinalVariosAtletas_(texto) { return SINAL_VARIOS_ATLETAS.test(String(texto || '')); }
@@ -525,7 +529,7 @@ function estadoFamilia_(history, ativos) {
   var ultimaUsuario = '';
   for (var j = history.length - 1; j >= 0; j--) if (history[j].role === 'user') { ultimaUsuario = textoMensagem_(history[j]); break; }
   var proximo = false;
-  if (ativos && ativos.length) {
+  if (ativos && ativos.length && !(quantidade && ativos.length >= quantidade && !sinalVariosAtletas_(ultimaUsuario))) {
     if (sinalVariosAtletas_(ultimaUsuario)) proximo = true;
     else if (ultimoConvite >= 0 && history.length - ultimoConvite <= 8) {
       var resposta = '';
@@ -550,7 +554,7 @@ function blocoFamilia_(ativos) {
     }
     if (g) txt += ' Responsável já informado: ' + g.guardianName + ', ' + (g.guardianRelationship === 'LEGAL_GUARDIAN' ? 'RESPONSAVEL_LEGAL' : 'PAI_MAE') +
       ', WhatsApp ' + g.guardianPhone + ', quem_agenda ' + (g.declaredBy === 'MINOR' ? 'ATLETA' : 'RESPONSAVEL') +
-      '. Reaproveite esses dados sem perguntar de novo (só confirme no resumo); para o próximo atleta de menor idade, peça o nome completo e a idade.';
+      '. Para o próximo atleta menor, pergunte uma vez se o responsável é o mesmo; se SIM, reaproveite esses dados; se NÃO, siga o PASSO 3.';
   }
   return txt + '\n\n';
 }
@@ -578,9 +582,10 @@ function atletasDaFamilia_(lista, fichas, hoje) {
     var emAberto = t.status === 'CONFIRMED' || t.status === 'PENDING' || t.status === 'IN_EVALUATION' ||
       ((t.status === 'APPROVED' || t.status === 'IN_REGISTRATION') && !cadastrado);
     if (!recente && !emAberto) return;
-    out.push({ id: t.id, status: t.status, target_team: t.target_team, target_location: t.target_location, scheduled_at: t.scheduled_at,
-      position: t.position || null, minor_name: t.minor_name || null, name: t.name, team_id: t.team_id || null,
-      reschedule_count: t.reschedule_count || 0, athlete_id: t.athlete_id || null, atleta: nome, isCadastrado: cadastrado });
+    var card = {};
+    for (var k in t) if (Object.prototype.hasOwnProperty.call(t, k)) card[k] = t[k];
+    card.atleta = nome; card.isCadastrado = cadastrado;
+    out.push(card);
   });
   return out;
 }

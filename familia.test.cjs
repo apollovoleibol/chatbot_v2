@@ -183,3 +183,38 @@ test('index.html: carrega a tela, só com dois ou mais atletas, e o rascunho do 
   assert.ok(html.includes("fwTryoutId === (agAtual && agAtual.id)"));
   assert.ok(html.includes("document.getElementById('v2PendingPay')?.remove();"));
 });
+
+test('irmãos com nome composto são atletas diferentes (gêmeas Ana Clara e Ana Luiza)', () => {
+  const c = scope();
+  assert.equal(c.mesmoAtleta_('Ana Clara Souza', 'Ana Luiza Souza'), false);
+  assert.equal(c.mesmoAtleta_('João Pedro Souza', 'João Vitor Souza'), false);
+  assert.equal(c.mesmoAtleta_('Pedro Souza', 'Pedro Henrique Souza'), true);
+  assert.equal(c.mesmoAtleta_('ana  clara SOUZA', 'Ana Clara Souza'), true);
+  const clara = { ...ana, id: 'C1', minor_name: 'Ana Clara Souza' }, luiza = { ...ana, id: 'L1', minor_name: 'Ana Luiza Souza', created_at: '2026-12-02' };
+  assert.equal(c.atletasDaFamilia_([luiza, clara], [], '2026-12-02').length, 2, 'um cartão para cada');
+  assert.equal(c.tryoutCadastrado_({ ...luiza, status: 'APPROVED' }, [{ full_name: 'Ana Clara Souza' }]), false, 'a ficha da irmã não conta');
+  const history = [msg('user', 'são gêmeas'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'sim')];
+  const { writes } = chat(c, { history, gemini: tag('Ana Luiza Souza'), ativos: [clara] });
+  assert.equal(writes.length, 1, 'a segunda gêmea é agendada');
+});
+
+test('responsável: o prompt pergunta se é o mesmo antes de reaproveitar', () => {
+  const c = scope();
+  const fam = c.montarPromptMestre({ name: 'x' }, '2026-12-02', null, { pediu: true }, [ana]);
+  assert.match(fam, /pergunte uma vez se o responsável é o mesmo; se SIM, reaproveite esses dados; se NÃO, siga o PASSO 3/);
+  const comum = c.montarPromptMestre({ name: 'x' }, '2026-12-02', null, { pediu: false }, []);
+  console.log('# bloco da família: ' + (fam.length - comum.length) + ' caracteres; sem ninguém agendado: ' + (c.montarPromptMestre({ name: 'x' }, '2026-12-02', null, { pediu: true }, []).length - comum.length));
+});
+
+test('o cartão leva a linha inteira do agendamento (a matrícula lê o WhatsApp e o consentimento)', () => {
+  const c = scope();
+  const [a] = c.atletasDaFamilia_([ana], [], '2026-12-02');
+  assert.equal(a.whatsapp_phone, ana.whatsapp_phone); assert.equal(a.booking_consent.guardianName, 'Maria Souza'); assert.equal(a.atleta, 'Ana Souza');
+});
+
+test('família que já agendou a quantidade que disse volta ao reagendamento', () => {
+  const c = scope();
+  const pedro = { ...ana, id: 'B', minor_name: 'Pedro Souza' };
+  const h = [msg('user', 'tenho dois filhos'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'Pedro Souza'), msg('model', 'Agendamento confirmado!'), msg('user', 'quero reagendar a Ana')];
+  assert.equal(c.estadoFamilia_(h, [pedro, ana]).proximo, false);
+});

@@ -1686,7 +1686,11 @@
     // Matrícula v2: quem já se matriculou e ainda não pagou volta direto para o pagamento.
     function v2CheckPending() {
       if (!(window.MatriculaV2 && MatriculaV2.enabled)) return;
+      const idPedido = window._dadosCadastro && window._dadosCadastro.agendamento && window._dadosCadastro.agendamento.id;
       MatriculaV2.peek().then(function(r){
+        // A família pode ter trocado de atleta antes da resposta: o aviso é só do atleta que está na tela.
+        const idAtual = window._dadosCadastro && window._dadosCadastro.agendamento && window._dadosCadastro.agendamento.id;
+        if (idAtual !== idPedido) return;
         if (!r || r.paid || document.getElementById('v2PendingPay')) return;
         const box = document.getElementById('tlMensagemFinal');
         box.insertAdjacentHTML('beforebegin', '<button type="button" id="v2PendingPay" class="mx-6 mb-4 h-[54px] rounded-[18px] bg-gradient-to-r from-[#FF554A] to-[#EE4036] text-white font-bold shadow-lg">Falta pagar a primeira mensalidade</button>');
