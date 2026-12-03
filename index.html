@@ -310,17 +310,14 @@
        Texto pequeno precisa de pelo menos 4,5:1 nos dois temas.
     ============================================================ */
     .sign-dark { display: none; } .dark .sign-dark { display: block; } .dark .sign-light { display: none; }
-    /* Assinatura da tela inicial: o contorno se desenha, a assinatura é preenchida, fica um tempo e recomeça (ciclo de 9 s). */
+    /* Assinatura da tela inicial: ao abrir, o contorno se desenha e a assinatura é preenchida, uma única vez (3,2 s). */
     .sign-anim { color: #0F1332; overflow: visible; } .dark .sign-anim { color: #fff; }
     .sign-anim path { fill: currentColor; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round;
-      stroke-dasharray: var(--L); animation: signDraw 9s ease-in-out infinite; }
+      stroke-dasharray: var(--L); animation: signDraw 3.2s ease-in-out both; }
     @keyframes signDraw {
-      0%   { stroke-dashoffset: var(--L); fill-opacity: 0; opacity: 1; }
-      32%  { stroke-dashoffset: 0; fill-opacity: 0; }
-      44%  { fill-opacity: 1; }
-      86%  { stroke-dashoffset: 0; fill-opacity: 1; opacity: 1; }
-      96%  { opacity: 0; }
-      100% { stroke-dashoffset: var(--L); fill-opacity: 0; opacity: 0; }
+      0%   { stroke-dashoffset: var(--L); fill-opacity: 0; }
+      72%  { stroke-dashoffset: 0; fill-opacity: 0; }
+      100% { stroke-dashoffset: 0; fill-opacity: 1; }
     }
     @media (prefers-reduced-motion: reduce) { .sign-anim path { animation: none; stroke-dashoffset: 0; fill-opacity: 1; } }
     #mainHeader { z-index: 60; }
