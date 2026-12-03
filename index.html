@@ -62,7 +62,13 @@
        para não ficar escondida atrás dela. */
     .glass-footer { background: transparent; backdrop-filter: blur(32px); -webkit-backdrop-filter: blur(32px); border-top: 1px solid rgba(255,255,255,0.3); }
     .dark .glass-footer { border-top: 1px solid rgba(255,255,255,0.1); }
-    #chat-view:has(#chatSurvey:not([hidden])) #chat-history { padding-bottom: var(--survey-h, 8.5rem); }
+    /* A conversa se dissolve nos últimos pixels antes do campo de mensagem: o desfoque do rodapé some aos poucos, sem
+       linha de corte entre a avaliação e o campo de digitação. */
+    #chat-view:has(#chatSurvey:not([hidden])) #chat-history {
+      padding-bottom: var(--survey-h, 8.5rem);
+      -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+              mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+    }
 
     .glass-input { background: rgba(255,255,255,0.75); backdrop-filter: blur(8px); border: 1px solid rgba(0,0,0,0.1); transition: all 0.3s cubic-bezier(0.16,1,0.3,1); color: #0F1332; }
     .glass-input:focus { background: rgba(255,255,255,0.8); border-color: #EE4036; box-shadow: 0 0 0 4px rgba(238,64,54,0.15); outline: none; }
