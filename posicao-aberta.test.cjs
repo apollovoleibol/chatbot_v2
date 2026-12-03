@@ -87,7 +87,7 @@ test('o assistente é instruído a oferecer só posições abertas, perguntar a 
 
 test('o quadro não fica velho: cache curto e chave nova; o chat mostra a posição do agendamento', () => {
   const code = fs.readFileSync(__dirname + '/apps-script/Code.gs', 'utf8'), html = fs.readFileSync(__dirname + '/index.html', 'utf8');
-  assert.match(code, /CACHE_KEY_QUADRO = 'quadro_equipes_v5'/); assert.match(code, /CACHE_TTL_QUADRO = 120/);
+  assert.match(code, /CACHE_KEY_QUADRO = 'quadro_equipes_v6'/); assert.match(code, /CACHE_TTL_QUADRO = 120/);
   assert.match(html, /ag\.position \? ' · ' \+ ag\.position/);
   assert.match(code, /Posição avaliada/);
 });

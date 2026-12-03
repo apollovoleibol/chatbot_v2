@@ -106,27 +106,41 @@ function chat(c, { history, gemini, ativos }) {
   c.registrarAgendamento = (w, n, d) => { writes.push(d); c.BOOKING_LAST_RESULT = { name: 'Maria Souza' }; return true; };
   return { r: c.processChatMessage(history, { name: 'Maria Souza', whatsapp: PHONE }), writes };
 }
+const CONFIRMA = [msg('model', 'Resumo: Equipe Collins, 20/01 às 18h. Você confirma o agendamento?'), msg('user', 'sim')];
 const tag = nome => 'Agendamento confirmado! [BOOKING]{"equipe":"Collins","data":"2099-01-20T18:00","local":"x","nome_menor":"' + nome + '","quem_agenda":"RESPONSAVEL","nome_responsavel":"Maria Souza","whatsapp_responsavel":"41999991111","relacao":"PAI_MAE","posicao":null}[/BOOKING]';
 
 test('chat: o primeiro atleta de uma família ganha o convite para o próximo', () => {
   const c = scope();
-  const { r, writes } = chat(c, { history: [msg('user', 'quero agendar meus filhos')], gemini: tag('Ana Souza'), ativos: [] });
+  const { r, writes } = chat(c, { history: [msg('user', 'quero agendar meus filhos'), ...CONFIRMA], gemini: tag('Ana Souza'), ativos: [] });
   assert.equal(writes.length, 1); assert.ok(r.text.endsWith(c.CONVITE_PROXIMO_ATLETA)); assert.equal(r.confetti, true);
   assert.match(chat.prompt, /MAIS DE UM ATLETA/);
 });
 
 test('chat: depois do convite, o segundo atleta é gravado; com a quantidade atingida, sem novo convite', () => {
   const c = scope();
-  const history = [msg('user', 'tenho dois filhos'), msg('model', 'ok\n\n' + c.CONVITE_PROXIMO_ATLETA), msg('user', 'Pedro Souza, 11 anos'), msg('user', 'sim')];
+  const history = [msg('user', 'tenho dois filhos'), msg('model', 'ok\n\n' + c.CONVITE_PROXIMO_ATLETA), msg('user', 'Pedro Souza, 11 anos'), ...CONFIRMA];
   const { r, writes } = chat(c, { history, gemini: tag('Pedro Souza'), ativos: [ana] });
   assert.equal(writes.length, 1); assert.equal(writes[0].nome_menor, 'Pedro Souza');
   assert.ok(!r.text.includes(c.CONVITE_PROXIMO_ATLETA));
   assert.match(chat.prompt, /NÃO agende de novo\): Ana Souza/);
 });
 
+test('chat: tag BOOKING antes do "sim" não grava; o bot só pergunta se a pessoa confirma', () => {
+  const c = scope();
+  const { r, writes } = chat(c, { history: [msg('user', 'quero agendar meus filhos'), msg('model', 'Qual data?'), msg('user', 'dia 20')], gemini: 'Resumo: Collins, 20/01. Você confirma o agendamento? ' + tag('Ana Souza').replace('Agendamento confirmado! ', ''), ativos: [] });
+  assert.equal(writes.length, 0); assert.match(r.text, /confirma o agendamento\?$/); assert.doesNotMatch(r.text, /BOOKING/); assert.equal(r.confetti, false);
+});
+
+test('chat: "dados confirmados" antes da data não dispara o backup de recuperação', () => {
+  const c = scope();
+  const texto = 'Seus dados estão confirmados! Para o agendamento, qual data você prefere?';
+  const { r, writes } = chat(c, { history: [msg('user', 'quero agendar meu filho'), msg('model', 'Qual o nome dele?'), msg('user', 'Ana Souza, sou a mãe')], gemini: texto, ativos: [] });
+  assert.equal(writes.length, 0); assert.equal(r.text, texto);
+});
+
 test('chat: atleta já agendado não é gravado de novo', () => {
   const c = scope();
-  const history = [msg('user', 'meus filhos'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'sim')];
+  const history = [msg('user', 'meus filhos'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'sim'), ...CONFIRMA];
   const { r, writes } = chat(c, { history, gemini: tag('Ana Souza'), ativos: [ana] });
   assert.equal(writes.length, 0); assert.match(r.text, /Ana Souza já está agendado/); assert.equal(r.confetti, false);
 });
@@ -193,7 +207,7 @@ test('irmãos com nome composto são atletas diferentes (gêmeas Ana Clara e Ana
   const clara = { ...ana, id: 'C1', minor_name: 'Ana Clara Souza' }, luiza = { ...ana, id: 'L1', minor_name: 'Ana Luiza Souza', created_at: '2026-12-02' };
   assert.equal(c.atletasDaFamilia_([luiza, clara], [], '2026-12-02').length, 2, 'um cartão para cada');
   assert.equal(c.tryoutCadastrado_({ ...luiza, status: 'APPROVED' }, [{ full_name: 'Ana Clara Souza' }]), false, 'a ficha da irmã não conta');
-  const history = [msg('user', 'são gêmeas'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'sim')];
+  const history = [msg('user', 'são gêmeas'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'sim'), ...CONFIRMA];
   const { writes } = chat(c, { history, gemini: tag('Ana Luiza Souza'), ativos: [clara] });
   assert.equal(writes.length, 1, 'a segunda gêmea é agendada');
 });
@@ -210,6 +224,22 @@ test('o cartão leva a linha inteira do agendamento (a matrícula lê o WhatsApp
   const c = scope();
   const [a] = c.atletasDaFamilia_([ana], [], '2026-12-02');
   assert.equal(a.whatsapp_phone, ana.whatsapp_phone); assert.equal(a.booking_consent.guardianName, 'Maria Souza'); assert.equal(a.atleta, 'Ana Souza');
+});
+
+test('o convite continua valendo depois de 8 mensagens (o "não, outra data" não derruba o segundo filho no reagendamento)', () => {
+  const c = scope();
+  const agora = new Date().toISOString(), velho = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+  const conv = ts => ({ role: 'model', parts: [{ text: 'Agendamento confirmado!\n\n' + c.CONVITE_PROXIMO_ATLETA }], timestamp: ts });
+  const resto = ['O de 17 é Pedro Souza', 'ok', 'Pré-equipe', 'ok', '13 de fevereiro', 'Você confirma o agendamento?', 'Não, prefiro dia 20', 'Você confirma o agendamento?', 'Sim']
+    .map((t, i) => msg(i % 2 ? 'model' : 'user', t));
+  // caso real do teste com o número …0002: o "sim" era a 9ª mensagem depois do convite
+  assert.equal(c.estadoFamilia_([msg('user', 'tenho dois filhos'), conv(agora), ...resto], [ana]).proximo, true);
+  // sem quantidade informada, convite de 3 horas atrás já não vale (volta ao reagendamento)
+  assert.equal(c.estadoFamilia_([msg('user', 'quero agendar meus filhos'), conv(velho), ...resto], [ana]).proximo, false);
+  // com a quantidade informada e faltando atleta, vale mesmo depois de 3 horas
+  assert.equal(c.estadoFamilia_([msg('user', 'tenho dois filhos'), conv(velho), ...resto], [ana]).proximo, true);
+  // mensagem sem hora (histórico antigo): limite de 30 mensagens
+  assert.equal(c.conviteRecente_({}, 30), true); assert.equal(c.conviteRecente_({}, 31), false);
 });
 
 test('família que já agendou a quantidade que disse volta ao reagendamento', () => {

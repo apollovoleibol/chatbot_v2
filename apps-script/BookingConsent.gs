@@ -16,7 +16,7 @@ function bookingTeamIsMinor_(team) {
   throw new Error('A faixa etária desta equipe precisa ser conferida pelo atendimento.');
 }
 function buscarEquipeAgendamento_(name) {
-  var id=buscarTeamId(name); if(!id) throw new Error('Equipe não identificada.');
+  var id=buscarTeamId(name); if(!id) throw new Error('Não consegui identificar a turma "'+(name||'')+'". Pode me dizer o nome dela exatamente como aparece na lista de turmas?');
   if(BOOKING_TEAM_CACHE[id]) return BOOKING_TEAM_CACHE[id];
   var response=UrlFetchApp.fetch(SUPABASE_URL+'/rest/v1/teams?id=eq.'+encodeURIComponent(id)+'&select=id,name,category,age_min,age_max,competitive',{
     method:'get',headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY},muteHttpExceptions:true,deadline:FETCH_DEADLINE});
@@ -36,7 +36,8 @@ function bookingForTeam_(team, contactName, data, contactPhone) {
   var byGuardian=String(data.quem_agenda||'').toUpperCase()!=='ATLETA';
   var athlete=String(data.nome_menor||'').trim();
   var guardian=String(data.nome_responsavel||'').trim() || (byGuardian?String(contactName||'').trim():'');
-  var phone=consentPhone_(data.whatsapp_responsavel) || (byGuardian?consentPhone_(contactPhone):'');
+  // Quem conversa é o responsável: o WhatsApp dele é sempre o desta conversa (o modelo pode inventar outro número).
+  var phone=byGuardian ? consentPhone_(contactPhone) : consentPhone_(data.whatsapp_responsavel);
   var rel=/legal/i.test(String(data.relacao||''))?'LEGAL_GUARDIAN':(/pai|m[aã]e|parent/i.test(String(data.relacao||''))?'PARENT':'');
   if(athlete.split(/\s+/).length<2) throw new Error('Para turmas de menores, preciso do nome completo (nome e sobrenome) do atleta.');
   if(guardian.split(/\s+/).length<2 || consentName_(guardian)===consentName_(athlete)) throw new Error('Preciso do nome completo do pai, mãe ou responsável legal (maior de idade), diferente do nome do atleta.');

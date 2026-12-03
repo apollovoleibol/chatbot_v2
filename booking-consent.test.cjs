@@ -10,7 +10,14 @@ test('adult team: only the athlete, confirmed, no guardian',()=>{const {c}=scope
 test('guardian chatting: chat number becomes the guardian WhatsApp and booking is confirmed',()=>{const {c}=scope();
   const b=c.bookingForTeam_(minor,'Mae do Atleta',{quem_agenda:'RESPONSAVEL',nome_menor:'Atleta Menor',relacao:'PAI_MAE'},CHAT);
   assert.equal(b.name,'Mae do Atleta');assert.equal(b.minor_name,'Atleta Menor');assert.equal(b.status,'CONFIRMED');
-  assert.equal(b.booking_consent.guardianPhone,CHAT);assert.equal(b.booking_consent.guardianRelationship,'PARENT');assert.equal(b.booking_consent.declaredBy,'GUARDIAN');});
+  assert.equal(b.booking_consent.guardianPhone,CHAT);assert.equal(b.booking_consent.guardianRelationship,'PARENT');assert.equal(b.booking_consent.declaredBy,'GUARDIAN');
+  // o modelo inventou outro número (ex.: telefone do técnico): vale sempre o desta conversa
+  const inv=c.bookingForTeam_(minor,'Mae do Atleta',{quem_agenda:'RESPONSAVEL',nome_menor:'Atleta Menor',relacao:'PAI_MAE',whatsapp_responsavel:'41997041036'},CHAT);
+  assert.equal(inv.guardian_phone,CHAT);assert.equal(inv.booking_consent.guardianPhone,CHAT);});
+
+test('prompt gives the chat number and forbids using a coach phone as guardian contact',()=>{const {c}=scope();c.obterQuadroDoSupabase=()=>'EQUIPE: X';
+  const p=c.montarPromptMestre({name:'Ana Souza',whatsapp:CHAT},'2027-02-17',null);
+  assert.ok(p.includes('número desta conversa: '+CHAT));assert.match(p,/NUNCA use o TELEFONE de um técnico/);});
 
 test('minor chatting: guardian name and a different WhatsApp are mandatory',()=>{const {c}=scope();
   const base={quem_agenda:'ATLETA',nome_menor:'Atleta Menor',relacao:'RESPONSAVEL_LEGAL'};

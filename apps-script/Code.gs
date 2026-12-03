@@ -19,7 +19,7 @@ const AVISO_LIMITE_EM  = 15;
 const DIAS_EXPIRACAO   = 60;
 const EMAIL_NOTIFICACAO = 'apollovoleibol@gmail.com';
 const MAX_HISTORY_MSGS = 12;
-const CACHE_KEY_QUADRO = 'quadro_equipes_v5';
+const CACHE_KEY_QUADRO = 'quadro_equipes_v6';
 // Curto de propósito: o técnico abre e fecha posições a qualquer momento (o banco recusa o que estiver fechado).
 const CACHE_TTL_QUADRO = 120;
 const CACHE_KEY_AGENDA_PUBLICA = 'agenda_publica_v1';
@@ -48,6 +48,38 @@ var FASE = {
   CONCLUIDO     : 'concluido',
   REAGENDAMENTO : 'reagendamento'
 };
+
+// Faixa etária legível no quadro: sem idade máxima vira "X anos ou mais" (nunca "null").
+function faixaEtaria_(min, max) {
+  var temMin = min !== null && min !== undefined && min !== '', temMax = max !== null && max !== undefined && max !== '';
+  if (temMin && temMax) return min + ' a ' + max + ' anos';
+  if (temMin) return min + ' anos ou mais';
+  if (temMax) return 'até ' + max + ' anos';
+  return 'todas as idades';
+}
+
+// Pergunta de confirmação do AGENDAMENTO (ou da mudança de data). "Você confirma que é a mãe?" não conta:
+// um "sim" a ela gravava o agendamento antes da pergunta final.
+var PERGUNTA_CONFIRMACAO_RE = /confirma\W*\s+(o|esse|este|a|essa)\s+(agendamento|mudan[cç]a)/i;
+
+// O agendamento só é gravado depois do "sim": a mensagem anterior do bot pediu a confirmação
+// e a última mensagem do usuário é afirmativa (sem "não").
+function confirmacaoValida_(history) {
+  if (!history || history.length < 2) return false;
+  var ultima = history[history.length - 1];
+  if (!ultima || ultima.role !== 'user') return false;
+  var anterior = null;
+  for (var i = history.length - 2; i >= 0; i--) {
+    if (history[i] && history[i].role === 'model') { anterior = history[i]; break; }
+  }
+  if (!anterior) return false;
+  var textoBot = ((anterior.parts && anterior.parts[0] && anterior.parts[0].text) || '');
+  if (!PERGUNTA_CONFIRMACAO_RE.test(textoBot)) return false;
+  var textoUser = ((ultima.parts && ultima.parts[0] && ultima.parts[0].text) || '')
+    .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+  if (/\b(nao|n|negativo|cancela|cancelar|espera|errado|errada)\b/.test(textoUser)) return false;
+  return /\b(sim|s|confirmo|confirmado|confirma|pode|ok|okay|isso|claro|certo|correto|exato|perfeito|beleza|yes|yep|bora|fechado|com certeza|tudo certo)\b/.test(textoUser);
+}
 
 // =======================================================================
 // WEB APP ENTRY POINTS
@@ -338,14 +370,8 @@ function normalizarDadosAgendamento(equipeNome) {
       headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY },
       muteHttpExceptions: true, deadline: FETCH_DEADLINE
     }).getContentText());
-    if (!r || !r.length) return null;
-    var nomeNorm = (equipeNome || '').toLowerCase().replace('equipe ', '').trim();
-    for (var i = 0; i < r.length; i++) {
-      var nomePlNorm = (r[i].name || '').toLowerCase().replace('equipe ', '').trim();
-      if (nomePlNorm.includes(nomeNorm) || nomeNorm.includes(nomePlNorm)) {
-        return { equipe: r[i].name, local: r[i].training_locations ? r[i].training_locations.address : '' };
-      }
-    }
+    var eq = escolherEquipePorNome_(r, equipeNome);
+    if (eq) return { equipe: eq.name, local: eq.training_locations ? eq.training_locations.address : '' };
   } catch(e) { Logger.log('[ERRO normalizarDadosAgendamento] ' + e); }
   return null;
 }
@@ -392,9 +418,12 @@ function corrigirAnoFuturo_(iso) {
   var dt = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0);
   var limite = Date.now() - 24 * 3600e3;
   if (dt.getTime() >= limite) return iso;
-  var proximo = new Date(dt.getFullYear() + 1, dt.getMonth(), dt.getDate(), dt.getHours(), dt.getMinutes(), 0);
-  if (proximo.getTime() >= limite && proximo.getTime() - Date.now() < 200 * 86400e3)
-    return Utilities.formatDate(proximo, 'America/Sao_Paulo', "yyyy-MM-dd'T'HH:mm");
+  // O modelo às vezes escreve um ano antigo (ex.: 2025): avança até 3 anos para a próxima ocorrência da data.
+  for (var k = 1; k <= 3; k++) {
+    var proximo = new Date(dt.getFullYear() + k, dt.getMonth(), dt.getDate(), dt.getHours(), dt.getMinutes(), 0);
+    if (proximo.getTime() >= limite && proximo.getTime() - Date.now() < 200 * 86400e3)
+      return Utilities.formatDate(proximo, 'America/Sao_Paulo', "yyyy-MM-dd'T'HH:mm");
+  }
   return iso;
 }
 
@@ -531,13 +560,28 @@ function estadoFamilia_(history, ativos) {
   var proximo = false;
   if (ativos && ativos.length && !(quantidade && ativos.length >= quantidade && !sinalVariosAtletas_(ultimaUsuario))) {
     if (sinalVariosAtletas_(ultimaUsuario)) proximo = true;
-    else if (ultimoConvite >= 0 && history.length - ultimoConvite <= 8) {
-      var resposta = '';
-      for (var k = ultimoConvite + 1; k < history.length; k++) if (history[k].role === 'user') { resposta = textoMensagem_(history[k]); break; }
-      proximo = !/^\s*(n[aã]o|nao|s[oó] (isso|esse|essa)|era s[oó]|obrigad|valeu|tudo certo)/i.test(resposta);
+    else if (ultimoConvite >= 0) {
+      // O convite vale enquanto o próximo atleta é agendado: até 2 horas depois dele (conversas com "não, outra data"
+      // passavam do antigo limite de 8 mensagens e caíam no reagendamento do primeiro atleta), ou até a família
+      // completar a quantidade de atletas que informou.
+      var faltam = quantidade && ativos.length < quantidade;
+      if (conviteRecente_(history[ultimoConvite], history.length - ultimoConvite) || faltam) {
+        var resposta = '';
+        for (var k = ultimoConvite + 1; k < history.length; k++) if (history[k].role === 'user') { resposta = textoMensagem_(history[k]); break; }
+        proximo = !/^\s*(n[aã]o|nao|s[oó] (isso|esse|essa)|era s[oó]|obrigad|valeu|tudo certo)/i.test(resposta);
+      }
     }
   }
   return { pediu: pediu, quantidade: quantidade, proximo: proximo };
+}
+
+// Convite recente: pela hora da mensagem (2 h; diferença de minutos no relógio do aparelho não importa) ou,
+// em mensagem sem hora, pela distância no histórico.
+var CONVITE_VALIDADE_MS = 2 * 60 * 60 * 1000;
+function conviteRecente_(mensagem, distancia) {
+  var ts = mensagem && mensagem.timestamp ? Date.parse(mensagem.timestamp) : NaN;
+  if (!isNaN(ts)) return Date.now() - ts <= CONVITE_VALIDADE_MS;
+  return distancia <= 30;
 }
 
 // Bloco curto, só nas conversas de famílias com mais de um atleta.
@@ -601,14 +645,31 @@ function buscarTeamId(equipeNome) {
       headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY },
       muteHttpExceptions: true, deadline: FETCH_DEADLINE
     }).getContentText());
-    if (!r || !r.length) return null;
-    var nomeNorm = (equipeNome || '').toLowerCase().trim();
-    for (var i = 0; i < r.length; i++) {
-      var n = (r[i].name || '').toLowerCase().trim();
-      if (n === nomeNorm || n.includes(nomeNorm) || nomeNorm.includes(n)) return r[i].id;
-    }
+    var eq = escolherEquipePorNome_(r, equipeNome);
+    if (eq) return eq.id;
   } catch(e) { Logger.log('[ERRO buscarTeamId] ' + e); }
   return null;
+}
+
+// Nome de equipe para comparar: sem acento, minúsculo, sem "equipe" no início e com espaços simples.
+function nomeEquipeNorm_(nome) {
+  return String(nome || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/\s+/g, ' ').trim().replace(/^equipe /, '');
+}
+
+// Escolhe a equipe pelo nome: o nome exato vem primeiro. Nome parecido (um contém o outro) só vale se for
+// UMA equipe; com mais de uma (ex.: "Pré-equipe" e "Pré-equipe B (Núcleo Funcel)") não adivinha e devolve null.
+function escolherEquipePorNome_(lista, nome) {
+  var alvo = nomeEquipeNorm_(nome);
+  if (!alvo || !lista || !lista.length) return null;
+  var exatas = lista.filter(function(t) { return nomeEquipeNorm_(t.name) === alvo; });
+  if (exatas.length) return exatas[0];
+  var parecidas = lista.filter(function(t) {
+    var n = nomeEquipeNorm_(t.name);
+    return n && (n.indexOf(alvo) >= 0 || alvo.indexOf(n) >= 0);
+  });
+  if (parecidas.length > 1) Logger.log('[AVISO escolherEquipePorNome_] nome ambíguo "' + nome + '": ' + parecidas.map(function(t) { return t.name; }).join(', '));
+  return parecidas.length === 1 ? parecidas[0] : null;
 }
 
 // Posições abertas AGORA (sem cache): usado na hora de gravar o agendamento.
@@ -783,7 +844,7 @@ function obterQuadroDoSupabase() {
 
   try {
     var url = SUPABASE_URL + '/rest/v1/teams' +
-      '?select=id,name,category,competitive,age_min,age_max,description,training_schedule,' +
+      '?select=id,name,category,gender,competitive,age_min,age_max,description,training_schedule,' +
       'training_locations(address),' +
       'team_coaches(is_head,profiles(full_name,phone))' +
       '&is_active=eq.true&available_for_booking=eq.true&order=name.asc';
@@ -871,8 +932,9 @@ function obterQuadroDoSupabase() {
         blocoCompetitiva = 'EQUIPE COMPETITIVA: SIM\nPOSIÇÕES ABERTAS: nenhuma no momento\nAGENDAMENTO: FECHADO — NÃO agende esta equipe; explique que o técnico ainda não abriu posição para avaliação e sugira voltar em breve.\n';
         datasValidas = [];
       }
-      texto += 'EQUIPE: ' + eq.name + '\n' + blocoCompetitiva +
-               'CATEGORIA: ' + (eq.category || '') + ' | IDADES: ' + eq.age_min + ' a ' + eq.age_max + '\n' +
+      var sexoEquipe = { F: 'FEMININO (só meninas/mulheres)', M: 'MASCULINO (só meninos/homens)', Misto: 'MISTO (meninos e meninas)' }[eq.gender] || 'MISTO (meninos e meninas)';
+      texto += 'EQUIPE: ' + eq.name + '\n' + 'SEXO: ' + sexoEquipe + '\n' + blocoCompetitiva +
+               'CATEGORIA: ' + (eq.category || '') + ' | IDADES: ' + faixaEtaria_(eq.age_min, eq.age_max) + '\n' +
                'DESCRIÇÃO: ' + (eq.description || '') + '\n' +
                'LOCAL: ' + (eq.training_locations ? eq.training_locations.address : '') + '\n' +
                'TÉCNICO: ' + (headCoach ? headCoach.full_name : '') +
@@ -1288,9 +1350,11 @@ function recuperarAgendamentoDoHistorico(whatsapp, nome, history, proximoAtleta)
     var nomeExtraido = extracted.nome_menor || nome;
     if (ativos.some(function(t) { return mesmoAtleta_(nomeAtletaTryout_(t), nomeExtraido); }))
       return { status: 'skip', motivo: 'atleta_ja_agendado' };
-    extracted.data = sanitizarDataParaISO(extracted.data);
+    extracted.data = corrigirAnoFuturo_(sanitizarDataParaISO(extracted.data));
     var infoExata = normalizarDadosAgendamento(extracted.equipe);
     if (infoExata) { extracted.equipe = infoExata.equipe; extracted.local = infoExata.local; }
+    // Mesmas regras da tag [BOOKING]: turma da grade do ciclo e data a partir do retorno dos treinos.
+    if (verificarOferta_(extracted.equipe, extracted.data)) return { status: 'erro' };
 
     if (registrarAgendamento(whatsapp, nome, extracted)) {
       enviarEmailAgendamento(extracted, BOOKING_LAST_RESULT.name, whatsapp);
@@ -1345,7 +1409,14 @@ function processChatMessage(history, userData) {
     // --- [BOOKING] ---
     var bookingMatch = botText.match(/\[BOOKING\]([\s\S]*?)\[\/BOOKING\]/);
     var textoFinalFamilia = '';
-    if (bookingMatch && modoNovo) {
+    var bookingDescartado = false;
+    if (bookingMatch && modoNovo && !confirmacaoValida_(history)) {
+      // O modelo emitiu a tag antes do "sim" do usuário: não grava, mantém só a pergunta de confirmação.
+      bookingDescartado = true;
+      botText = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').trim();
+      if (!PERGUNTA_CONFIRMACAO_RE.test(botText)) botText += '\n\nVocê **confirma** o agendamento?';
+      fase = FASE.CONFIRMACAO;
+    } else if (bookingMatch && modoNovo) {
       tagProcessada = true;
       try {
         var bData = JSON.parse(bookingMatch[1].replace(/`{3}json|`{3}/g, '').trim());
@@ -1417,7 +1488,9 @@ function processChatMessage(history, userData) {
     }
 
     // --- Backup de recuperação ---
-    if (!tagProcessada && /confirmado|registrado|concluído/i.test(botText) && /agendamento|reagendamento/i.test(botText)) {
+    // Só quando o usuário acabou de dizer "sim" à pergunta de confirmação: antes disso a palavra "confirmado"
+    // no texto do modelo (ex.: "dados confirmados") não é agendamento e não pode pular a escolha da data.
+    if (!tagProcessada && !bookingDescartado && confirmacaoValida_(history) && /confirmado|registrado|concluído/i.test(botText) && /agendamento|reagendamento/i.test(botText)) {
       try {
         var backupResult = recuperarAgendamentoDoHistorico(
           userData.whatsapp, userData.name,
@@ -1437,7 +1510,7 @@ function processChatMessage(history, userData) {
       }
     }
 
-    if (!tagProcessada && !isAgendamentoAtivo && fase !== FASE.CONCLUIDO) fase = FASE.INICIO;
+    if (!tagProcessada && !bookingDescartado && !isAgendamentoAtivo && fase !== FASE.CONCLUIDO) fase = FASE.INICIO;
 
     var pendingGuardian = !BOOKING_LAST_RESULT && infoAgendamento && infoAgendamento.status === 'PENDING' && infoAgendamento.minor_name;
     if(pendingGuardian) botText = botText + '\n\nPara confirmar este agendamento, nosso atendimento vai falar com o pai, mãe ou responsável legal do atleta.';
@@ -1505,19 +1578,21 @@ function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos
     '1. VOCÊ POSSUI A AGENDA OFICIAL. AS DATAS DO QUADRO SÃO AS ÚNCAS EXISTENTES. NUNCA diga ao usuário para ir ao WhatsApp verificar horários ou disponibilidade.\n' +
     '2. Valores de mensalidade são informados EXCLUSIVAMENTE de forma presencial. Nunca fale de preços.\n' +
     '3. Se o usuário quiser agendar para uma CRIANÇA/ADOLESCENTE, você NÃO PODE sugerir equipe sem antes saber a IDADE do menor.\n' +
-    '4. EQUIPES COMPETITIVAS (marcadas no QUADRO) só agendam para uma POSIÇÃO ABERTA (levantador, oposto, líbero, central ou ponteiro). Ofereça SOMENTE as posições listadas em "POSIÇÕES ABERTAS". Se a equipe estiver com AGENDAMENTO FECHADO, NÃO agende: explique com gentileza e ofereça outra equipe adequada, se houver. Nunca invente posição nem prometa vaga. SÓ fale de posição quando o QUADRO mostrar a linha "EQUIPE COMPETITIVA: SIM" para a equipe escolhida; se essa linha NÃO existir, NÃO pergunte nem mencione posições, NÃO diga que a equipe é competitiva e use "posicao":null.\n\n' +
+    '4. EQUIPES COMPETITIVAS (marcadas no QUADRO) só agendam para uma POSIÇÃO ABERTA (levantador, oposto, líbero, central ou ponteiro). Ofereça SOMENTE as posições listadas em "POSIÇÕES ABERTAS". Se a equipe estiver com AGENDAMENTO FECHADO, NÃO agende: explique com gentileza e ofereça outra equipe adequada, se houver. Nunca invente posição nem prometa vaga. SÓ fale de posição quando o QUADRO mostrar a linha "EQUIPE COMPETITIVA: SIM" para a equipe escolhida; se essa linha NÃO existir, NÃO pergunte nem mencione posições, NÃO diga que a equipe é competitiva e use "posicao":null.\n' +
+    '5. SEXO DA EQUIPE: cada equipe do QUADRO tem a linha "SEXO". Equipe FEMININO só recebe meninas/mulheres; equipe MASCULINO só recebe meninos/homens; MISTO recebe ambos. NUNCA ofereça a um menino uma equipe FEMININO nem a uma menina uma equipe MASCULINO. Se não souber o sexo do atleta (ex.: "meu filho" = menino, "minha filha" = menina; na dúvida, pergunte), descubra antes de listar equipes.\n' +
+    '6. A tag [BOOKING] NUNCA pode sair na mesma resposta em que você pergunta "Você confirma o agendamento?". Primeiro pergunte e ESPERE a resposta do usuário; só emita a tag na resposta seguinte, depois do "Sim". O sistema descarta a tag emitida antes da confirmação.\n\n' +
     '📋 MÁQUINA DE PASSOS (Siga estritamente esta ordem para Novos Agendamentos):\n' +
     'PASSO 1 (IDADE): Se o usuário disser que é para filho/filha/criança, pergunte: "Qual a idade dele(a)?". Só avançe após a resposta.\n' +
-    'PASSO 2 (EQUIPE): Sabendo a idade (ou se for adulto), apresente as opções de Turmas adequadas do QUADRO. Peça para o usuário escolher UMA.\n' +
+    'PASSO 2 (EQUIPE): Sabendo a idade (ou se for adulto), apresente as opções de Turmas adequadas do QUADRO, filtrando pela IDADE e pelo SEXO do atleta (linha "SEXO" de cada equipe). Peça para o usuário escolher UMA.\n' +
     'PASSO 2B (POSIÇÃO, só equipe competitiva): pergunte para qual das POSIÇÕES ABERTAS da equipe a pessoa quer ser avaliada e deixe claro que a avaliação será SOMENTE para essa posição. Se a posição que ela quer não estiver aberta, informe quais estão e peça para escolher uma delas.\n' +
     'PASSO 3 (DADOS): A categoria e idade da EQUIPE escolhida definem os campos.\n' +
     '- Turma adulta: use o nome do próprio atleta, nome_menor:null; não peça responsável.\n' +
     '- Turma de menores: um menor de idade NUNCA pode ser agendado sem os dados do responsável legal maior de idade. Pergunte primeiro: "Você é o pai, mãe ou responsável legal do atleta?".\n' +
-    '  • Se SIM (quem_agenda: RESPONSAVEL): peça o NOME COMPLETO DO ATLETA, confirme o NOME COMPLETO de quem conversa (o responsável) e a relação (pai/mãe ou responsável legal). O WhatsApp do responsável é o número desta conversa.\n' +
+    '  • Se SIM (quem_agenda: RESPONSAVEL): peça o NOME COMPLETO DO ATLETA, confirme o NOME COMPLETO de quem conversa (o responsável) e a relação (pai/mãe ou responsável legal). O WhatsApp do responsável é o número desta conversa: ' + (userData && userData.whatsapp ? userData.whatsapp : '(o mesmo deste chat)') + '. Use "whatsapp_responsavel":null na tag. NUNCA use o TELEFONE de um técnico do QUADRO (nem nenhum outro número) como contato do responsável ou do atleta.\n' +
     '  • Se NÃO (é o próprio atleta ou outra pessoa; quem_agenda: ATLETA): peça o NOME COMPLETO DO ATLETA, o NOME COMPLETO DO PAI/MÃE OU RESPONSÁVEL LEGAL, o WHATSAPP DO RESPONSÁVEL com DDD (diferente do número desta conversa) e a relação. Explique com gentileza que, por ser menor de idade, o agendamento fica no nome do responsável e os avisos vão para o WhatsApp dele.\n' +
     '  • Faça uma pergunta por vez. Não aceite nomes iguais para atleta e responsável, apelidos ou dados inventados. Sem esses dados, não avance para as datas.\n' +
     'PASSO 4 (DATAS): Mostre as "Datas Disponíveis" apenas da equipe escolhida. Peça para escolher UMA data.\n' +
-    'PASSO 5 (PERGUNTA DE CONFIRMAÇÃO): Quando ele escolher a data, resuma (Equipe, Posição se houver, Data, Horário e Nome) e PERGUNTE EXPLICITAMENTE: "Você confirma o agendamento?". (É PROIBIDO usar as palavras "confirmado" ou "registrado" nesta etapa).\n' +
+    'PASSO 5 (PERGUNTA DE CONFIRMAÇÃO): Quando ele escolher a data, resuma (Equipe, Posição se houver, Data, Horário e Nome) e PERGUNTE EXPLICITAMENTE: "Você confirma o agendamento?". (É PROIBIDO usar as palavras "confirmado" ou "registrado" nesta etapa, e É PROIBIDO incluir a tag [BOOKING] nesta resposta. Termine a mensagem na pergunta e aguarde).\n' +
     'Para turma de menores, o resumo inclui o nome do atleta, o nome do responsável e o WhatsApp do responsável.\n' +
     'PASSO 6 (TAG FINAL): APENAS se o usuário respondeu "Sim" ou confirmou no Passo 5, comemore dizendo "Agendamento confirmado!". Coloque OBRIGATORIAMENTE esta tag no final da sua resposta:\n' +
     '[BOOKING]{"equipe":"NOME DA EQUIPE","data":"YYYY-MM-DDTHH:mm","local":"Local","nome_menor":"Nome Sobrenome ou null","quem_agenda":"RESPONSAVEL ou ATLETA ou null","nome_responsavel":"Nome completo do responsavel ou null","whatsapp_responsavel":"DDD e numero do responsavel ou null","relacao":"PAI_MAE ou RESPONSAVEL_LEGAL ou null","posicao":"Levantador, Oposto, Líbero, Central, Ponteiro ou null (null só se a equipe NÃO for competitiva)"}[/BOOKING]\n\n' +
