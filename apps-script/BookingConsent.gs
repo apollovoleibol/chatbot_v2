@@ -18,14 +18,31 @@ function bookingTeamIsMinor_(team) {
 function buscarEquipeAgendamento_(name) {
   var id=buscarTeamId(name); if(!id) throw new Error('Não consegui identificar a turma "'+(name||'')+'". Pode me dizer o nome dela exatamente como aparece na lista de turmas?');
   if(BOOKING_TEAM_CACHE[id]) return BOOKING_TEAM_CACHE[id];
-  var response=UrlFetchApp.fetch(SUPABASE_URL+'/rest/v1/teams?id=eq.'+encodeURIComponent(id)+'&select=id,name,category,age_min,age_max,competitive',{
+  var response=UrlFetchApp.fetch(SUPABASE_URL+'/rest/v1/teams?id=eq.'+encodeURIComponent(id)+'&select=id,name,category,age_min,age_max,competitive,gender',{
     method:'get',headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY},muteHttpExceptions:true,deadline:FETCH_DEADLINE});
   if(response.getResponseCode()>=300) throw new Error('Não foi possível conferir a faixa etária da equipe.');
   var rows=JSON.parse(response.getContentText()||'[]');if(!rows.length) throw new Error('Equipe não identificada.');
   BOOKING_TEAM_CACHE[id]=rows[0];return rows[0];
 }
 // contactName/contactPhone: quem está conversando. data: campos da tag [BOOKING].
+// A turma precisa servir para o atleta: idade dentro da faixa e sexo compatível. O modelo às vezes oferece turma fora
+// da faixa (16 anos na "9 a 14"); a tag traz "idade" e "sexo" e o servidor confere antes de gravar.
+function bookingCheckProfile_(team, data) {
+  var idade=parseInt(String(data && data.idade!=null ? data.idade : '').replace(/\D/g,''),10);
+  var nome=team.name||'essa turma';
+  if(isFinite(idade) && idade>0) {
+    var min=team.age_min!=null && team.age_min!=='' ? Number(team.age_min) : null, max=team.age_max!=null && team.age_max!=='' ? Number(team.age_max) : null;
+    if((min!=null && idade<min) || (max!=null && idade>max))
+      throw new Error('A turma "'+nome+'" é para '+(min!=null&&max!=null?min+' a '+max+' anos':min!=null?min+' anos ou mais':'até '+max+' anos')+', e o atleta tem '+idade+'. Vamos escolher uma turma da idade dele(a)?');
+  }
+  var sexo=consentName_(data && data.sexo).charAt(0), g=String(team.gender||'').toUpperCase();
+  if((sexo==='f' && g==='M') || (sexo==='m' && g==='F'))
+    throw new Error('A turma "'+nome+'" é '+(g==='F'?'feminina':'masculina')+'. Vamos escolher uma turma adequada para o atleta?');
+}
+function bookingSameFirstName_(a,b){ var x=consentName_(a).split(' ')[0], y=consentName_(b).split(' ')[0]; return !!x && x===y; }
+
 function bookingForTeam_(team, contactName, data, contactPhone) {
+  bookingCheckProfile_(team, data||{});
   var minor=bookingTeamIsMinor_(team);
   if(!minor) {
     var self=String(contactName||'').trim();
@@ -35,6 +52,11 @@ function bookingForTeam_(team, contactName, data, contactPhone) {
   }
   var byGuardian=String(data.quem_agenda||'').toUpperCase()!=='ATLETA';
   var athlete=String(data.nome_menor||'').trim();
+  // Caso real (…0011): a própria atleta de 15 anos conversou e o modelo mandou quem_agenda RESPONSAVEL; o registro
+  // saiu "declarado pela mãe" com o WhatsApp da menina. Quem conversa NÃO é o responsável quando o nome da tela inicial
+  // é o do atleta, ou quando o responsável informado é outra pessoa.
+  if(byGuardian && ((athlete && consentName_(contactName)===consentName_(athlete)) ||
+     (String(data.nome_responsavel||'').trim() && !bookingSameFirstName_(data.nome_responsavel, contactName)))) byGuardian=false;
   var guardian=String(data.nome_responsavel||'').trim() || (byGuardian?String(contactName||'').trim():'');
   // Quem conversa é o responsável: o WhatsApp dele é sempre o desta conversa (o modelo pode inventar outro número).
   var phone=byGuardian ? consentPhone_(contactPhone) : consentPhone_(data.whatsapp_responsavel);

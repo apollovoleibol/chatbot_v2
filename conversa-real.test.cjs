@@ -104,3 +104,98 @@ test('real (…0009): "fechou" confirma; o resumo do servidor mostra o ano que s
   assert.match(prompt, /16 anos NÃO entra em "9 a 14 anos"/);
   assert.match(prompt, /"moleque"\/"guri"\/"garoto"/); assert.match(prompt, /Com uma pista dessas, NÃO pergunte o sexo/);
 });
+
+test('real (…0011): a própria atleta de 15 anos conversa; o servidor não aceita como se fosse a mãe', () => {
+  const c = scope();
+  const team = { id: 'f', name: 'Sub-15/16/17 Feminino', category: 'Base', age_min: 13, age_max: 17, gender: 'F' };
+  const tagModelo = { quem_agenda: 'RESPONSAVEL', nome_menor: 'Ana Clara Souza', nome_responsavel: 'Patrícia Souza Lima', relacao: 'PAI_MAE', idade: 15, sexo: 'F' };
+  // o WhatsApp é o da própria menina: recusado, pede outro
+  assert.throws(() => c.bookingForTeam_(team, 'Ana Clara Souza', tagModelo, '11900000011'), /Preciso do WhatsApp do pai/);
+  assert.throws(() => c.bookingForTeam_(team, 'Ana Clara Souza', { ...tagModelo, whatsapp_responsavel: '11900000011' }, '11900000011'), /diferente deste número/);
+  const ok = c.bookingForTeam_(team, 'Ana Clara Souza', { ...tagModelo, whatsapp_responsavel: '11988887777' }, '11900000011');
+  assert.equal(ok.booking_consent.declaredBy, 'MINOR'); assert.equal(ok.booking_consent.guardianPhone, '11988887777'); assert.equal(ok.name, 'Patrícia Souza Lima');
+  // mãe e filha com o mesmo primeiro nome continuam sendo a mãe conversando
+  const mae = c.bookingForTeam_(team, 'Maria Silva', { quem_agenda: 'RESPONSAVEL', nome_menor: 'Maria Eduarda Silva', relacao: 'PAI_MAE', idade: 14, sexo: 'F' }, '11900000020');
+  assert.equal(mae.booking_consent.declaredBy, 'GUARDIAN'); assert.equal(mae.booking_consent.guardianPhone, '11900000020');
+  // nome do responsável com sobrenome a mais também é a mãe
+  assert.equal(c.bookingForTeam_(team, 'Carla Mendes', { quem_agenda: 'RESPONSAVEL', nome_menor: 'Julia Mendes', nome_responsavel: 'Carla Mendes Silva', relacao: 'PAI_MAE' }, '11900000006').booking_consent.declaredBy, 'GUARDIAN');
+});
+
+test('real (…0010/…0011): turma fora da idade ou do sexo não é gravada', () => {
+  const c = scope();
+  const escolinha = { id: 'c', name: 'Escolinha C', category: 'Escolinha', age_min: 9, age_max: 14, gender: 'Misto' };
+  const base = { quem_agenda: 'RESPONSAVEL', nome_menor: 'Gabriel Costa', relacao: 'PAI_MAE' };
+  assert.throws(() => c.bookingForTeam_(escolinha, 'Marcos Costa', { ...base, idade: 16, sexo: 'M' }, '11900000009'), /9 a 14 anos, e o atleta tem 16/);
+  assert.equal(c.bookingForTeam_(escolinha, 'Marcos Costa', { ...base, idade: 12, sexo: 'M' }, '11900000009').minor_name, 'Gabriel Costa');
+  assert.equal(c.bookingForTeam_(escolinha, 'Marcos Costa', { ...base, idade: null }, '11900000009').minor_name, 'Gabriel Costa', 'sem idade na tag, não bloqueia');
+  const fem = { id: 'f', name: 'Sub-15/16/17 Feminino', category: 'Base', age_min: 13, age_max: 17, gender: 'F' };
+  assert.throws(() => c.bookingForTeam_(fem, 'Marcos Costa', { ...base, idade: 15, sexo: 'M' }, '11900000009'), /feminina/);
+  assert.throws(() => c.bookingForTeam_({ ...fem, gender: 'M', name: 'Sub Masc' }, 'Marcos Costa', { ...base, idade: 15, sexo: 'F' }, '11900000009'), /masculina/);
+  const adulto = { id: 'a', name: 'Adulto', category: 'Adulto', age_min: 17, age_max: null, gender: 'Misto' };
+  assert.throws(() => c.bookingForTeam_(adulto, 'Joao Silva', { idade: 15 }, '11900000014'), /17 anos ou mais, e o atleta tem 15/);
+});
+
+test('"afirma gravado" só pega afirmação no passado (falso positivo do …0011)', () => {
+  const c = scope();
+  for (const t of ['Como você é menor de idade, o agendamento precisa ser realizado no nome do seu responsável. Qual o nome dele?',
+    'O agendamento será confirmado depois que você responder.', 'Para o agendamento ser registrado, preciso do WhatsApp dela.'])
+    assert.equal(c.AFIRMA_GRAVADO_RE.test(t), false, t);
+  for (const t of ['Agendamento confirmado!', 'Seu agendamento foi realizado com sucesso.', 'Agendamento do **Lucas** para a **Pré-equipe** confirmado para o dia 13.', 'Pronto, agendado para o dia 13!'])
+    assert.equal(c.AFIRMA_GRAVADO_RE.test(t), true, t);
+  c.obterQuadroDoSupabase = () => 'EQUIPE: X';
+  const p = c.montarPromptMestre({ name: 'Ana Clara Souza', whatsapp: '11900000011' }, '2026-12-03', null);
+  assert.match(p, /"idade":IDADE DO ATLETA EM ANOS,"sexo":"F ou M"/);
+  assert.match(p, /o nome dele é o da tela inicial \("Ana Clara Souza"\)/);
+});
+
+test('menor conversando: o prompt manda identificar na hora e pedir o responsável antes das datas', () => {
+  const c = scope();
+  c.obterQuadroDoSupabase = () => 'EQUIPE: X';
+  const p = c.montarPromptMestre({ name: 'Ana Clara Souza', whatsapp: '11900000011' }, '2026-12-03', null);
+  assert.match(p, /PASSO 1B \(MENOR CONVERSANDO\)/);
+  assert.match(p, /identifique NA HORA/);
+  assert.match(p, /ANTES de mostrar datas/);
+  assert.match(p, /Nunca chegue à pergunta de confirmação sem esses três dados/);
+});
+
+test('real (…0015): opção que o próprio modelo ressalvou sai da lista', () => {
+  const c = scope();
+  const t = 'Como você tem 15 anos, estas são as opções:\n\n👉 **Escolinha C** (Misto, 9 a 14 anos) — _Atenção: esta turma atende até 14 anos, então não é a ideal para você._\n👉 **Pré-equipe** (Misto, 13 a 17 anos)\n👉 **Sub-15/16 Masculino** (Masculino, 13 a 16 anos) — _Atenção: esta turma é exclusiva para meninos._\n👉 **Sub-15/16/17 Feminino** (Feminino, 13 a 17 anos)\n\nQual dessas equipes você gostaria de escolher?';
+  const r = c.removerOpcoesComRessalva_(t);
+  assert.doesNotMatch(r, /Escolinha C|Masculino/); assert.match(r, /Pré-equipe/); assert.match(r, /Feminino/); assert.match(r, /Qual dessas/);
+  assert.doesNotMatch(c.removerOpcoesComRessalva_('👉 **Escolinha C** (9 a 14 anos - *verificar disponibilidade*)\n👉 **Pré-equipe**'), /Escolinha C/);
+  // sem ressalva, ou se todas têm ressalva, o texto fica como está
+  const limpo = '👉 6 de fevereiro\n👉 13 de fevereiro\n\nQual data?'; assert.equal(c.removerOpcoesComRessalva_(limpo), limpo);
+  const tudo = '👉 A — Atenção: x\n👉 B — Atenção: y'; assert.equal(c.removerOpcoesComRessalva_(tudo), tudo);
+});
+
+test('real (…0014): "sim mas pode ser dia 13?" não confirma; prompt não repete idade nem sexo já ditos', () => {
+  const c = scope();
+  const p = msg('model', 'Resumo... Você confirma o agendamento?');
+  for (const s of ['sim mas pode ser dia 13?', 'pode, só que outra data', 'ok?', 'sim porém às 18h']) assert.equal(c.confirmacaoValida_([p, msg('user', s)]), false, s);
+  for (const s of ['sim', 'fechou', 'pode marcar']) assert.equal(c.confirmacaoValida_([p, msg('user', s)]), true, s);
+  c.obterQuadroDoSupabase = () => 'EQUIPE: X';
+  assert.match(c.montarPromptMestre({ name: 'Juliana Prado', whatsapp: '11900000014' }, '2026-12-03', null), /"o caua de 16" já diz idade \(16\) e sexo \(menino\)/);
+});
+
+test('real (…0027): nome do menor com sobrenome que a família não escreveu não é gravado', () => {
+  const c = scope();
+  const m = (r, t) => ({ role: r, parts: [{ text: t }] });
+  const h = [m('user', 'a julia tem 10, o caua 16 e a lara 13'), m('user', 'julia alves souza'), m('user', 'sim')];
+  assert.equal(c.nomeNaoInformado_('Cauã Alves', h, 'Fernanda Alves'), true, 'o sobrenome da mãe na tela inicial não conta');
+  assert.equal(c.nomeNaoInformado_('Lara Souza', [m('user', 'a lara tem 13')], 'Fernanda Alves'), true);
+  assert.equal(c.nomeNaoInformado_('Julia Alves Souza', h, 'Fernanda Alves'), false);
+  assert.equal(c.nomeNaoInformado_('Cauã Alves Souza', h.concat(m('user', 'caua alves souza')), 'Fernanda Alves'), false);
+  assert.equal(c.nomeNaoInformado_('Beatriz Rocha', [m('user', 'tenho 15')], 'Beatriz Rocha'), false, 'menor conversando: nome da tela inicial');
+  assert.equal(c.nomeNaoInformado_(null, [], 'Bruno Teixeira'), false, 'adulto');
+});
+
+test('real (…0029): ano que já passou no resumo do modelo é corrigido no texto', () => {
+  const c = scope();
+  const alvo = new Date(Date.now() + 60 * 86400e3);
+  const mes = c.MESES_PT[alvo.getMonth()], dia = alvo.getDate(), ano = alvo.getFullYear();
+  // o modelo escreve o ano anterior (como 2026 para fevereiro de 2027)
+  assert.match(c.corrigirAnoNoTexto_('- **Data:** ' + dia + ' de ' + mes + ' de ' + (ano - 1) + ', das 13h30'), new RegExp(dia + ' de ' + mes + ' de ' + ano + ','));
+  assert.match(c.corrigirAnoNoTexto_(dia + ' de ' + mes + ' de ' + ano), new RegExp(String(ano)), 'ano certo não muda');
+  assert.equal(c.corrigirAnoNoTexto_('Nasceu em 2010. Treino dia 5 de maio às 18h.'), 'Nasceu em 2010. Treino dia 5 de maio às 18h.');
+});

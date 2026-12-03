@@ -111,7 +111,7 @@ const tag = nome => 'Agendamento confirmado! [BOOKING]{"equipe":"Collins","data"
 
 test('chat: o primeiro atleta de uma família ganha o convite para o próximo', () => {
   const c = scope();
-  const { r, writes } = chat(c, { history: [msg('user', 'quero agendar meus filhos'), ...CONFIRMA], gemini: tag('Ana Souza'), ativos: [] });
+  const { r, writes } = chat(c, { history: [msg('user', 'quero agendar meus filhos'), msg('user', 'ana souza'), ...CONFIRMA], gemini: tag('Ana Souza'), ativos: [] });
   assert.equal(writes.length, 1); assert.ok(r.text.endsWith(c.CONVITE_PROXIMO_ATLETA)); assert.equal(r.confetti, true);
   assert.match(chat.prompt, /MAIS DE UM ATLETA/);
 });
@@ -207,7 +207,7 @@ test('irmãos com nome composto são atletas diferentes (gêmeas Ana Clara e Ana
   const clara = { ...ana, id: 'C1', minor_name: 'Ana Clara Souza' }, luiza = { ...ana, id: 'L1', minor_name: 'Ana Luiza Souza', created_at: '2026-12-02' };
   assert.equal(c.atletasDaFamilia_([luiza, clara], [], '2026-12-02').length, 2, 'um cartão para cada');
   assert.equal(c.tryoutCadastrado_({ ...luiza, status: 'APPROVED' }, [{ full_name: 'Ana Clara Souza' }]), false, 'a ficha da irmã não conta');
-  const history = [msg('user', 'são gêmeas'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'sim'), ...CONFIRMA];
+  const history = [msg('user', 'são gêmeas'), msg('model', c.CONVITE_PROXIMO_ATLETA), msg('user', 'sim, a ana luiza souza'), ...CONFIRMA];
   const { writes } = chat(c, { history, gemini: tag('Ana Luiza Souza'), ativos: [clara] });
   assert.equal(writes.length, 1, 'a segunda gêmea é agendada');
 });
@@ -260,7 +260,7 @@ test('real: tag BOOKING junto com o pedido do nome do filho não grava nem ganha
 test('real: o modelo já passou para o próximo filho; o servidor não acrescenta o convite (seriam duas perguntas)', () => {
   const c = scope();
   const continua = 'Agendamento confirmado! 🏐\n\n\n\nAgora o seu filho de 16 anos. Qual dessas turmas você prefere para ele? ' + tag('Ana Souza').replace('Agendamento confirmado! ', '');
-  const { r, writes } = chat(c, { history: [msg('user', 'um tem 12 e o outro 16'), ...CONFIRMA], gemini: continua, ativos: [] });
+  const { r, writes } = chat(c, { history: [msg('user', 'um tem 12 e o outro 16'), msg('user', 'ana souza'), ...CONFIRMA], gemini: continua, ativos: [] });
   assert.equal(writes.length, 1);
   assert.ok(!r.text.includes(c.CONVITE_PROXIMO_ATLETA));
   assert.doesNotMatch(r.text, /\n{3,}/, 'sem linhas em branco sobrando');
@@ -297,4 +297,104 @@ test('real (…0008): o modelo diz "confirmado" sem perguntar; nada é gravado e
   // resumo "Agendado para o dia 13 ... Você confirma o agendamento?" (sem tag) fica como está
   const resumo = 'Agendado para o dia **13 de fevereiro**.\n\nVocê confirma o agendamento?';
   assert.equal(chat(c, { history: hist, gemini: resumo, ativos: [] }).r.text, resumo);
+});
+
+test('real (…0013): reagendar só grava depois do "sim", uma vez, e o servidor diz o que ficou gravado', () => {
+  const reag = data => 'Pronto, data alterada! [REAGENDAR]{"id":"A","equipe":"Collins","data":"' + data + '","local":"x"}[/REAGENDAR]';
+  const run = (history, data) => {
+    const c = scope(); const patches = [];
+    c.atualizarAgendamentoExistente = (d, n) => { patches.push([d.data, n]); return true; };
+    const out = chat(c, { history, gemini: reag(data), ativos: [ana] });
+    return { ...out, patches };
+  };
+  // sem a pergunta de confirmação antes: não grava, pergunta com o resumo
+  let o = run([msg('user', 'muda a da ana pro dia 27')], '2099-01-27T18:00');
+  assert.equal(o.patches.length, 0); assert.match(o.r.text, /confirma\*\* a mudança de data\?$/); assert.match(o.r.text, /27\/01\/2099 às 18:00/);
+  // com o "isso" à pergunta: grava uma vez e responde com o que ficou
+  o = run([msg('model', 'Ana para o dia 27 de janeiro. Confirma a mudança de data?'), msg('user', 'isso')], '2099-01-27T18:00');
+  assert.equal(o.patches.length, 1); assert.match(o.r.text, /^✅ Data alterada! \*\*Ana Souza\*\*: \*\*Collins\*\*, 27\/01\/2099 às 18:00/);
+  assert.doesNotMatch(o.r.text, /Confirma/);
+  // mesma data e turma que já estão gravadas: não grava de novo (não gasta reagendamento)
+  o = run([msg('model', 'Ana no dia 20/01. Confirma a mudança de data?'), msg('user', 'sim')], '2099-01-20T18:00');
+  assert.equal(o.patches.length, 0); assert.match(o.r.text, /Já estava assim, nada mudou/);
+});
+
+test('real (…0013): [OUTRO_ATLETA] responde de novo no modo de novo agendamento, sem repetir a pergunta da idade', () => {
+  const c = scope(); let n = 0; const prompts = [];
+  c.buscarDadosChatlogs = () => ({ fase: 'inicio', mensagensHoje: 0 });
+  c.salvarHistoricoSupabase = () => {}; c.obterAgendamentosDoTelefone = () => [ana];
+  c.chamarGemini = p => { prompts.push(p.system_instruction.parts[0].text); n++; return { candidates: [{ content: { parts: [{ text: n === 1 ? '[OUTRO_ATLETA]' : 'Ótimo! Como ela tem 11 anos, na Escolinha C. Qual o nome completo dela?' }] } }] }; };
+  const r = c.processChatMessage([msg('user', 'agora quero marcar a outra')], { name: 'Maria Souza', whatsapp: PHONE });
+  assert.equal(n, 2); assert.match(prompts[0], /JÁ POSSUI um agendamento ativo/); assert.match(prompts[1], /MÁQUINA DE PASSOS/);
+  assert.ok(r.text.startsWith(c.INICIO_PROXIMO_CURTO)); assert.match(r.text, /Qual o nome completo dela\?/); assert.doesNotMatch(r.text, /Qual a idade/);
+  // a próxima mensagem já é tratada como agendamento de mais um atleta
+  assert.equal(c.estadoFamilia_([msg('user', 'x'), msg('model', r.text), msg('user', 'Bia Souza')], [ana]).proximo, true);
+});
+
+test('real (…0013, v139): a tag do reagendamento precisa bater com a pergunta confirmada (atleta e dia)', () => {
+  const luiza = { ...ana, id: 'L', minor_name: 'Luiza Rocha', scheduled_at: '2099-02-09T18:00', target_team: 'Collins' };
+  const lara = { ...ana, id: 'R', minor_name: 'Lara Rocha', scheduled_at: '2099-02-02T18:00', target_team: 'Collins' };
+  const run = (pergunta, tagId, data) => {
+    const c = scope(); const patches = [];
+    c.atualizarAgendamentoExistente = d => { patches.push(d); return true; };
+    const out = chat(c, { history: [msg('model', pergunta), msg('user', 'isso')], gemini: '[REAGENDAR]{"id":"' + tagId + '","equipe":"Collins","data":"' + data + '","local":"x"}[/REAGENDAR]', ativos: [luiza, lara] });
+    return { ...out, patches };
+  };
+  const pergunta = 'Vamos ajustar a **Lara Rocha** para o dia 5 de fevereiro, às 18h00. Confirma a mudança de data?';
+  // tag veio com a Luiza e o dia 9: não altera nada e pede de novo
+  let o = run(pergunta, 'L', '2099-02-09T18:00');
+  assert.equal(o.patches.length, 0); assert.match(o.r.text, /me confundi aqui e não alterei nada/); assert.doesNotMatch(o.r.text, /Data alterada/);
+  // tag certa: Lara no dia 5
+  o = run(pergunta, 'R', '2099-02-05T18:00');
+  assert.equal(o.patches.length, 1); assert.match(o.r.text, /Data alterada! \*\*Lara Rocha\*\*: \*\*Collins\*\*, 05\/02\/2099/);
+  // Lara, mas o dia errado
+  o = run(pergunta, 'R', '2099-02-09T18:00');
+  assert.equal(o.patches.length, 0); assert.match(o.r.text, /me confundi/);
+});
+
+test('real (…0023): "são 3" dá quantidade; o modelo emendou o próximo filho sem convite e a conversa segue no novo agendamento', () => {
+  const c = scope();
+  assert.equal(c.quantidadeAtletasCitada_('sao 3'), 3);
+  assert.equal(c.quantidadeAtletasCitada_('tenho 4'), 4);
+  assert.equal(c.quantidadeAtletasCitada_('os três'), 3);
+  const julia = { ...ana, id: 'J', minor_name: 'Julia Alves Souza' };
+  const cauaHist = [msg('user', 'quero colocar meus filhos no volei'), msg('user', 'sao 3'),
+    msg('model', 'Agendamento confirmado! 🎉\n\nAgora vamos para o próximo: o **Cauã** (16 anos). Qual dessas turmas você prefere para o Cauã?')];
+  // 1 de 3 agendado: a escolha da turma do Cauã é novo agendamento, sem passar pelo [OUTRO_ATLETA]
+  const s = c.estadoFamilia_(cauaHist.concat(msg('user', 'a do sabado tb pq ja vou estar la')), [julia]);
+  assert.equal(s.quantidade, 3); assert.equal(s.proximo, true);
+  // pedido de mudança continua indo para o reagendamento
+  assert.equal(c.estadoFamilia_(cauaHist.concat(msg('user', 'antes, muda a julia pro dia 20')), [julia]).proximo, false);
+  assert.equal(c.estadoFamilia_(cauaHist.concat(msg('user', 'não, era só ela')), [julia]).proximo, false);
+  // os três agendados: fim, sem convite para mais um
+  const tres = [julia, { ...julia, id: 'C' }, { ...julia, id: 'L' }];
+  assert.equal(c.estadoFamilia_(cauaHist.concat(msg('user', 'ok')), tres).proximo, false);
+});
+
+test('real (…0023): a mãe é a responsável de todos os filhos; o prompt proíbe perguntar de novo', () => {
+  const c = scope();
+  const p = c.montarPromptMestre({ name: 'Fernanda Alves', whatsapp: '11900000023' }, '2026-12-03', null, { pediu: true, quantidade: 3 }, [], []);
+  assert.match(p, /TODOS os filhos da conversa/);
+});
+
+test('família incompleta: pedido de mudança de um filho já agendado fica no reagendamento até o "isso"', () => {
+  const c = scope();
+  const julia = { ...ana, id: 'J', minor_name: 'Julia Alves Souza' };
+  const h = [msg('user', 'quero colocar meus filhos no volei'), msg('user', 'sao 3'),
+    msg('model', 'Agendamento confirmado! Agora vamos para o Cauã (16 anos). Qual turma?'),
+    msg('user', 'a julia tem dentista dia 13'),
+    msg('model', 'Sem problemas! Nova data da Julia: 👉 20 de fevereiro. Confirma a mudança de data?'), msg('user', 'isso')];
+  assert.equal(c.estadoFamilia_(h.slice(0, 4), [julia]).proximo, false, 'fala de filho já agendado');
+  assert.equal(c.estadoFamilia_(h, [julia]).proximo, false, 'confirmação da nova data');
+  // e o filho novo continua no novo agendamento
+  assert.equal(c.estadoFamilia_(h.slice(0, 3).concat(msg('user', 'pre equipe')), [julia]).proximo, true);
+  assert.equal(c.estadoFamilia_(h.slice(0, 3).concat(msg('user', 'o caua vai na pre equipe')), [julia]).proximo, true);
+});
+
+test('real (…0027): o servidor não grava nome com sobrenome inventado; pede o nome completo', () => {
+  const c = scope();
+  const history = [msg('user', 'a julia tem 10, o caua 16 e a lara 13'), msg('user', 'julia alves souza'), ...CONFIRMA];
+  const { r, writes } = chat(c, { history, gemini: tag('Cauã Alves'), ativos: [] });
+  assert.equal(writes.length, 0);
+  assert.match(r.text, /nome completo\*\* de Cauã/);
 });

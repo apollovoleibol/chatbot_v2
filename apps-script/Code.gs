@@ -3,11 +3,16 @@
 // =======================================================================
 const scriptProperties = PropertiesService.getScriptProperties();
 const GEMINI_API_KEY  = scriptProperties.getProperty('GEMINI_API_KEY');
-const GEMINI_MODELOS = [
-  'gemini-3.1-flash-lite',   // primário
-  'gemini-3.5-flash',        // fallback 1: mais capaz
-  'gemini-3.1-pro-preview'   // fallback 2: reserva confiável
-];
+// Modelos e nível de raciocínio (thinking). O raciocínio é cobrado como token de saída, por isso fica no mínimo
+// no modelo do dia a dia e baixo nos demais. gemini-3.7-flash foi descontinuado em 08/10/2026 e o Google já
+// redireciona as chamadas dele para o gemini-3.8-flash; usamos o 3.8 direto.
+var GEMINI_LITE     = { modelo: 'gemini-3.5-flash-lite', raciocinio: 'minimal' };
+var GEMINI_HYDROGEN = { modelo: 'gemini-4-hydrogen',     raciocinio: 'low' };
+var GEMINI_FLASH    = { modelo: 'gemini-3.8-flash',      raciocinio: 'low' };
+// Conversa comum: Flash-Lite; se falhar, Flash; depois Hydrogen.
+var GEMINI_MODELOS = [GEMINI_LITE, GEMINI_FLASH, GEMINI_HYDROGEN];
+// Situação excepcional (ver situacaoExcepcional_): Hydrogen; se falhar, Flash; por último, Flash-Lite.
+var GEMINI_MODELOS_EXCECAO = [GEMINI_HYDROGEN, GEMINI_FLASH, GEMINI_LITE];
 
 const SUPABASE_KEY    = scriptProperties.getProperty('SUPABASE_KEY');
 const SUPABASE_URL    = scriptProperties.getProperty('SUPABASE_URL');
@@ -64,7 +69,20 @@ function faixaEtaria_(min, max) {
 var PERGUNTA_CONFIRMACAO_RE = /confirm(a|ar|amos)\W*\s+(o|esse|este|a|essa|seu|sua)\s+(agendamento|mudan[cç]a|nova data)|(posso|podemos|vamos)\s+confirmar(\s+(o|esse|este|seu)\s+agendamento|\s+a\s+(vaga|aula)|\s+para\s+voc[eê])?\s*\?|\bconfirma\s*\?\s*$/im;
 
 // Texto do modelo dizendo que a vaga já está gravada ("Agendamento confirmado!", "confirmado para o dia 13").
-var AFIRMA_GRAVADO_RE = /agendamento[^.!?\n]{0,120}\b(confirmad|registrad|realizad|efetuad)[oa]\b|\b(confirmad|agendad|registrad)[oa]\s+(para|no|na)\s+(o\s+)?dia\b|\bvaga (est[aá] )?garantida\b|tudo certo com o[s]? agendamento/i;
+// Só afirmações no passado: "o agendamento precisa ser realizado no nome do responsável" NÃO conta (falso positivo do …0011).
+var AFIRMA_GRAVADO_RE = /\bagendamento\s+(foi\s+|est[aá]\s+|j[aá]\s+est[aá]\s+)?(confirmad|registrad|realizad|efetuad)[oa]\b|\bagendamento[^.!?\n]{0,100}\b(foi|est[aá])\s+(confirmad|registrad|realizad|efetuad)[oa]\b|\bagendamento d[oa] [^.!?\n]{0,100}\s(confirmad|registrad)[oa]\b(?!\s+(o|a|esse|este)\b)|\b(confirmad|agendad|registrad)[oa]\s+(para|no|na)\s+(o\s+)?dia\b|\bvaga (est[aá] )?garantida\b|tudo certo com o[s]? agendamento/i;
+
+// O modelo às vezes lista TODAS as turmas e marca as que não servem ("Atenção: esta turma atende até 14 anos",
+// "exclusiva para meninos", "verificar disponibilidade"). Casos reais …0009 e …0015. A opção que o próprio modelo
+// ressalvou sai da lista; o servidor ainda recusa gravar turma fora da idade ou do sexo (bookingCheckProfile_).
+var RESSALVA_OPCAO_RE = /aten[cç][aã]o|n[aã]o (é|e|seria) (a )?(ideal|indicad|adequad|recomendad)|exclusiv[ao] para|fora da (sua |dele |dela )?faixa|n[aã]o atende|n[aã]o (é|e) para|verificar disponibilidade|acima da idade|abaixo da idade/i;
+function removerOpcoesComRessalva_(texto) {
+  var linhas = String(texto || '').split('\n');
+  var opcoes = linhas.filter(function(l) { return /^\s*👉/.test(l); });
+  var ruins = opcoes.filter(function(l) { return RESSALVA_OPCAO_RE.test(l); });
+  if (!ruins.length || ruins.length === opcoes.length) return texto;
+  return linhas.filter(function(l) { return !(/^\s*👉/.test(l) && RESSALVA_OPCAO_RE.test(l)); }).join('\n');
+}
 
 // Resumo montado pelo servidor a partir da tag que chegou antes do "sim": a família vê o que vai ser gravado.
 function resumoParaConfirmar_(json) {
@@ -96,6 +114,8 @@ function confirmacaoValida_(history) {
   var textoUser = ((ultima.parts && ultima.parts[0] && ultima.parts[0].text) || '')
     .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
   if (/\b(nao|n|negativo|cancela|cancelar|espera|errado|errada)\b/.test(textoUser)) return false;
+  // "sim mas pode ser dia 13?": é pedido de mudança, não confirmação (caso real …0014)
+  if (/\b(mas|porem|so que|outra|outro)\b|\?/.test(textoUser)) return false;
   // "simm", "siim", "ss", "blz", "aham", "uhum", "👍", "✅" são respostas reais de WhatsApp
   if (/^[\s👍✅👌🙏😊🙂😉👏🥰❤️!.]+$/u.test(textoUser) && /[👍✅👌]/u.test(textoUser)) return true;
   return /\b(s+i+m+|s+|confirmo|confirmado|confirma|pode|ok+|okay|isso|claro|certo|correto|exato|perfeito|beleza|blz|yes|yep|bora|fechado|fechou|fecho|feito|com certeza|tudo certo|aham|uhum|show|marca|manda ver|pode ir|partiu|top|joia|demorou)\b/.test(textoUser);
@@ -173,19 +193,25 @@ function _processarRequisicao(params) {
 // =======================================================================
 // FUNÇÃO CENTRALIZADA DA API DO GEMINI
 // =======================================================================
-function chamarGemini(payload) {
+// cadeia: lista de { modelo, raciocinio }; padrão GEMINI_MODELOS. GEMINI_ULTIMO_MODELO guarda quem respondeu.
+var GEMINI_ULTIMO_MODELO = null;
+function chamarGemini(payload, cadeia) {
   var ultimoErro = null;
+  cadeia = cadeia || GEMINI_MODELOS;
 
-  for (var i = 0; i < GEMINI_MODELOS.length; i++) {
-    var modelo = GEMINI_MODELOS[i];
+  for (var i = 0; i < cadeia.length; i++) {
+    var modelo = cadeia[i].modelo;
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/'
               + modelo + ':generateContent?key=' + GEMINI_API_KEY;
+    var corpo = JSON.parse(JSON.stringify(payload));
+    corpo.generationConfig = corpo.generationConfig || {};
+    if (cadeia[i].raciocinio) corpo.generationConfig.thinkingConfig = { thinkingLevel: cadeia[i].raciocinio };
 
     try {
       var response = UrlFetchApp.fetch(url, {
         method        : 'post',
         contentType   : 'application/json',
-        payload       : JSON.stringify(payload),
+        payload       : JSON.stringify(corpo),
         muteHttpExceptions: true,
         deadline      : 30
       });
@@ -193,7 +219,9 @@ function chamarGemini(payload) {
       var code = response.getResponseCode();
       Logger.log('[Gemini] Modelo: ' + modelo + ' | HTTP: ' + code);
 
-      if (code === 503 || code === 429 || code === 500) {
+      // Fora do ar, limite, ou modelo/nível de raciocínio não aceito por este modelo: tenta o próximo da cadeia.
+      if (code === 503 || code === 429 || code === 500 || code === 404 ||
+          (code === 400 && /model|thinking/i.test(response.getContentText()))) {
         ultimoErro = 'HTTP ' + code + ' em ' + modelo + ': ' + response.getContentText();
         Logger.log('[Gemini] Fallback ativado. ' + ultimoErro);
         continue;
@@ -204,7 +232,10 @@ function chamarGemini(payload) {
       }
 
       if (i > 0) Logger.log('[Gemini] Respondido pelo fallback: ' + modelo);
-      return JSON.parse(response.getContentText());
+      var json = JSON.parse(response.getContentText());
+      GEMINI_ULTIMO_MODELO = modelo;
+      registrarUsoModelo_(modelo, json.usageMetadata);
+      return json;
 
     } catch (e) {
       if (e.message && e.message.indexOf('Erro Gemini API') === 0) throw e;
@@ -214,6 +245,109 @@ function chamarGemini(payload) {
   }
 
   throw new Error('Todos os modelos Gemini falharam. Último erro: ' + ultimoErro);
+}
+
+// Uso por dia e por modelo (chamadas e tokens de entrada, saída e raciocínio), para medir o custo da troca
+// dinâmica sem mexer no banco. Fica nas propriedades do script; relatorioUsoModelos() mostra o total.
+function registrarUsoModelo_(modelo, uso) {
+  try {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(1000)) return;
+    try {
+      var chave = 'uso_modelos_' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+      var props = PropertiesService.getScriptProperties();
+      var dia = JSON.parse(props.getProperty(chave) || '{}');
+      var m = dia[modelo] || (dia[modelo] = { chamadas: 0, entrada: 0, saida: 0, raciocinio: 0 });
+      uso = uso || {};
+      m.chamadas++; m.entrada += uso.promptTokenCount || 0; m.saida += uso.candidatesTokenCount || 0; m.raciocinio += uso.thoughtsTokenCount || 0;
+      props.setProperty(chave, JSON.stringify(dia));
+    } finally { lock.releaseLock(); }
+  } catch (e) { Logger.log('[USO_MODELOS] ' + e); }
+}
+
+function relatorioUsoModelos() {
+  var props = PropertiesService.getScriptProperties().getProperties();
+  Object.keys(props).filter(function(k) { return k.indexOf('uso_modelos_') === 0; }).sort().forEach(function(k) {
+    Logger.log(k.replace('uso_modelos_', '') + ': ' + props[k]);
+  });
+}
+
+// Teste manual no editor: cada modelo da cadeia responde com o nível de raciocínio configurado?
+function testeModelosGemini() {
+  [GEMINI_LITE, GEMINI_FLASH, GEMINI_HYDROGEN].forEach(function(cfg) {
+    try {
+      var r = chamarGemini({ contents: [{ role: 'user', parts: [{ text: 'Responda só: ok' }] }], generationConfig: { maxOutputTokens: 50 } }, [cfg]);
+      Logger.log('TESTE ' + cfg.modelo + ' (' + cfg.raciocinio + '): ' + JSON.stringify(r.candidates[0].content.parts[0].text) + ' | uso ' + JSON.stringify(r.usageMetadata));
+    } catch (e) { Logger.log('TESTE ' + cfg.modelo + ' FALHOU: ' + e); }
+  });
+}
+
+// Situações excepcionais, em que o Flash-Lite errava nos testes reais (perguntas repetidas, turma errada,
+// menor tratado como responsável). A escolha é POR MENSAGEM, não por conversa: numa conversa de família ou de menor,
+// respostas simples ("13", "sim", "escolinha b") continuam no Flash-Lite; só as mensagens difíceis vão para o Hydrogen.
+var RECLAMACAO_RE = /j[aá]\s+(falei|disse|informei|mandei|respondi|passei)|como assim|confirmo o q|n[aã]o entendi|\?\?|de novo\?/i;
+var TRAVA_SERVIDOR_RE = /não gravei|me confundi|Antes de eu gravar, confira|Não consegui identificar|precisa ser diferente deste número|A turma "[^"]+" é (para|feminina|masculina)/;
+var PEDIDO_MUDANCA_RE = /\b(mud|remarc|reagend|troc|desmarc|cancel|outra data|outro dia|pode ser dia|passa pr)/;
+// Regras que o Flash-Lite quebrava nos testes reais e que dá para conferir no texto da resposta.
+// Caso real (…0028): a mãe disse "meus filhos" e o Flash-Lite pediu três vezes "o nome completo do pai, mãe ou responsável".
+var FALA_DOS_FILHOS_RE = /\b(meu|minha|meus|minhas)\s+(filh|gemea|gemeo|menin|moleque|guri|pequen|crianc|garot)|\bsou (a|o) (mae|pai)\b/;
+var PEDE_RESPONSAVEL_RE = /nome (completo )?(do|da|de) (seu |sua )?(pai|m[aã]e|respons[aá]vel)|pai, m[aã]e ou respons[aá]vel|respons[aá]vel (legal )?(tamb[eé]m )?(é|e) voc[eê]|voc[eê] (é|e) (o|a|o\(a\)) respons[aá]vel/i;
+function textoResposta_(json) {
+  try { return String(json.candidates[0].content.parts[0].text || ''); } catch (e) { return ''; }
+}
+function respostaQuebraRegra_(texto, history) {
+  var visivel = String(texto || '').replace(/\[(BOOKING|REAGENDAR)\][\s\S]*?\[\/\1\]/g, '');
+  var doUsuario = consentName_((history || []).filter(function(m) { return m.role === 'user'; }).map(textoMensagem_).join(' \n '));
+  if (FALA_DOS_FILHOS_RE.test(doUsuario) && PEDE_RESPONSAVEL_RE.test(visivel)) return 'pai_mae_perguntado';
+  if ((visivel.match(/\?/g) || []).length >= 2) return 'duas_perguntas';
+  return null;
+}
+
+// O nome do atleta menor só vale se cada parte dele foi escrita pelo usuário na conversa (ou é o nome da tela inicial,
+// quando o próprio menor conversa). Evita gravar sobrenome inventado pelo modelo.
+function nomeNaoInformado_(nome, history, nomeTela) {
+  if (!nome || consentName_(nome) === consentName_(nomeTela)) return false;
+  // As partes do nome precisam aparecer, nesta ordem, numa mesma mensagem do usuário (nome do meio pode faltar).
+  // Partes soltas não bastam: no caso real o "Alves" estava no nome da irmã ("julia alves souza"). O sobrenome do
+  // responsável (tela inicial) também não conta: era justamente o que o modelo usava para completar o nome.
+  var partes = consentName_(nome).replace(/[^a-z0-9 ]/g, ' ').split(' ').filter(function(p) { return p.length > 2 && ['dos', 'das'].indexOf(p) < 0; });
+  return !(history || []).some(function(m) {
+    if (m.role !== 'user') return false;
+    var palavras = consentName_(textoMensagem_(m)).replace(/[^a-z0-9 ]/g, ' ').split(' '), k = 0;
+    for (var i = 0; i < palavras.length && k < partes.length; i++) if (palavras[i] === partes[k]) k++;
+    return k === partes.length;
+  });
+}
+function idadeMenorDita_(texto) {
+  var r = consentName_(texto).match(/\b(?:eu\s+)?tenho\s+(\d{1,2})(?:\s*anos)?(?=\s*$|\s*[,.!?;]|\s+e\b|\s+(?:quero|queria|gostaria|e|mas)\b)/);
+  return !!(r && Number(r[1]) >= 5 && Number(r[1]) < 18);
+}
+function situacaoExcepcional_(history, familia, ativos, modoNovo) {
+  history = history || [];
+  var motivos = [];
+  var ultimaUser = '', ultimaBot = '';
+  for (var i = history.length - 1; i >= 0 && (!ultimaUser || !ultimaBot); i--) {
+    var t = textoMensagem_(history[i]);
+    if (history[i].role === 'user' && !ultimaUser) ultimaUser = t;
+    if (history[i].role === 'model' && !ultimaBot) ultimaBot = t;
+  }
+  var u = consentName_(ultimaUser);
+  // Menor conversando: a mensagem em que diz a própria idade ("tenho 15"). É nela que o assistente precisa perceber
+  // que é menor e pedir o responsável; as respostas seguintes (nome, WhatsApp da mãe) seguem no Flash-Lite.
+  if (idadeMenorDita_(ultimaUser)) motivos.push('menor');
+  if (familia && familia.pediu) {
+    // Mensagem com dados de vários atletas ("a julia tem 10, o caua 16 e a lara 13", "minhas gêmeas"): separar fichas.
+    if (sinalVariosAtletas_(ultimaUser) || (u.match(/\b\d{1,2}\b/g) || []).length >= 2) motivos.push('familia_dados');
+    // Confirmação de um agendamento da família: a resposta grava e já passa para o próximo filho sem repetir perguntas.
+    else if (PERGUNTA_CONFIRMACAO_RE.test(ultimaBot)) motivos.push('familia_proximo');
+    // Primeira resposta depois do convite para o próximo atleta.
+    else if (ultimaBot.indexOf(CONVITE_PROXIMO_ATLETA) >= 0 || ultimaBot.indexOf(INICIO_PROXIMO_CURTO) >= 0) motivos.push('familia_proximo');
+  }
+  // Reagendamento com dois ou mais atletas: o pedido e a confirmação (a tag precisa ser do atleta certo).
+  if (!modoNovo && ativos && ativos.length >= 2 && (PEDIDO_MUDANCA_RE.test(u) || PERGUNTA_CONFIRMACAO_RE.test(ultimaBot))) motivos.push('reagendar_varios');
+  if (RECLAMACAO_RE.test(ultimaUser)) motivos.push('reclamacao');
+  if (TRAVA_SERVIDOR_RE.test(ultimaBot)) motivos.push('trava');
+  return motivos;
 }
 
 // =======================================================================
@@ -432,6 +566,18 @@ function validarNomeMenor(nomeEquipe,nomeMenor) {
 }
 
 // Data sem ano que já passou (ex.: "6 de fevereiro" dito em dezembro) é do ano seguinte. Agendamento nunca é no passado.
+// Caso real (…0029): o resumo do Flash-Lite dizia "13 de fevereiro de 2026" (já passou); o servidor gravava 2027 e
+// a família lia o ano errado. Corrige o ano no texto com a mesma regra da gravação.
+var MESES_PT = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+function corrigirAnoNoTexto_(texto) {
+  return String(texto || '').replace(/(\d{1,2})( de )([A-Za-zçÇ]+)( de )(20\d\d)/g, function(tudo, dia, de1, mes, de2, ano) {
+    var m = MESES_PT.indexOf(consentName_(mes));
+    if (m < 0) return tudo;
+    var iso = ano + '-' + ('0' + (m + 1)).slice(-2) + '-' + ('0' + dia).slice(-2) + 'T12:00';
+    var novo = corrigirAnoFuturo_(iso);
+    return dia + de1 + mes + de2 + String(novo).slice(0, 4);
+  });
+}
 function corrigirAnoFuturo_(iso) {
   var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(iso || ''));
   if (!m) return iso;
@@ -527,6 +673,7 @@ var LIMITE_DIARIO_FAMILIA = 40;
 // Uma pergunta só (nada de "nome completo e idade" juntos). O que a família já contou do próximo atleta
 // (idade, sexo) o modelo reaproveita; ele só pergunta o que faltar.
 var CONVITE_PROXIMO_ATLETA = 'Quer agendar mais um atleta agora? Se era só isso, está tudo certo! 🏐';
+var INICIO_PROXIMO_CURTO = 'Claro! Vamos agendar mais um atleta. 🏐';
 var INICIO_PROXIMO_ATLETA = 'Claro! Vamos agendar mais um atleta. Qual a idade dele(a)? 🏐';
 // Textos antigos, que ainda podem estar no histórico de conversas abertas antes da mudança
 var CONVITES_ANTIGOS = ['É só me dizer o nome completo e a idade dele(a).', 'Qual o nome completo e a idade dele(a)?'];
@@ -549,8 +696,9 @@ function sinalVariosAtletas_(texto) { return SINAL_VARIOS_ATLETAS.test(String(te
 
 function quantidadeAtletasCitada_(texto) {
   var t = consentName_(texto);
-  if (/\b(quatro|4)\s+(filh|crian|menin|garot|atletas)/.test(t)) return 4;
-  if (/\b(tres|3)\s+(filh|crian|menin|garot|atletas)|trigeme/.test(t)) return 3;
+  // "são 3", "tenho 3", "os três": a quantidade sozinha também conta (caso real …0023: "sao 3" ficava sem quantidade)
+  if (/\b(quatro|4)\s+(filh|crian|menin|garot|atletas)|\b(os|as|pros|pras|meus|minhas|tenho|sao) (quatro|4)\b/.test(t)) return 4;
+  if (/\b(tres|3)\s+(filh|crian|menin|garot|atletas)|trigeme|\b(os|as|pros|pras|meus|minhas|tenho|sao) (tres|3)\b/.test(t)) return 3;
   if (/\b(dois|duas|2)\s+(filh|crian|menin|garot|atletas)|\bgeme|\b(os|as|pros|pras|meus|minhas|tenho|sao) (dois|duas|2)\b|\b(ambos|ambas)\b/.test(t)) return 2;
   // "minha filha e meu filho", "ela tem 12 e ele 16", "um tem 12 e o outro 16": dois atletas
   if (/\bfilha\b.*\bfilho\b|\bfilho\b.*\bfilha\b|\b(ela|ele|um|uma)\s+(tem\s+)?\d{1,2}\b.*\b(e|o|a)\s+(ele|ela|outr[oa])\b|\bmais (velh|nov)[oa]\b.*\bmais (velh|nov)[oa]\b/.test(t)) return 2;
@@ -577,13 +725,14 @@ function estadoFamilia_(history, ativos) {
     var txt = textoMensagem_(history[i]);
     if (history[i].role === 'user') {
       if (sinalVariosAtletas_(txt)) { pediu = true; quantidade = quantidadeAtletasCitada_(txt) || quantidade; }
-    } else if (txt.indexOf(CONVITE_PROXIMO_ATLETA) >= 0 || txt.indexOf(INICIO_PROXIMO_ATLETA) >= 0 ||
+    } else if (txt.indexOf(CONVITE_PROXIMO_ATLETA) >= 0 || txt.indexOf(INICIO_PROXIMO_ATLETA) >= 0 || txt.indexOf(INICIO_PROXIMO_CURTO) >= 0 ||
                CONVITES_ANTIGOS.some(function(a) { return txt.indexOf(a) >= 0; })) {
       pediu = true; ultimoConvite = i;
     }
   }
-  var ultimaUsuario = '';
+  var ultimaUsuario = '', ultimaBot = '';
   for (var j = history.length - 1; j >= 0; j--) if (history[j].role === 'user') { ultimaUsuario = textoMensagem_(history[j]); break; }
+  for (var jb = history.length - 1; jb >= 0; jb--) if (history[jb].role === 'model') { ultimaBot = textoMensagem_(history[jb]); break; }
   var proximo = false;
   if (ativos && ativos.length && !(quantidade && ativos.length >= quantidade && !sinalVariosAtletas_(ultimaUsuario))) {
     if (sinalVariosAtletas_(ultimaUsuario)) proximo = true;
@@ -597,6 +746,17 @@ function estadoFamilia_(history, ativos) {
         for (var k = ultimoConvite + 1; k < history.length; k++) if (history[k].role === 'user') { resposta = textoMensagem_(history[k]); break; }
         proximo = !/^\s*(n[aã]o|nao|s[oó] (isso|esse|essa)|era s[oó]|obrigad|valeu|tudo certo)/i.test(resposta);
       }
+    } else if (pediu && quantidade && ativos.length < quantidade &&
+               !/^\s*(n[aã]o|nao|s[oó] (isso|esse|essa)|era s[oó]|obrigad|valeu|tudo certo)/i.test(ultimaUsuario) &&
+               !/\b(mud|remarc|reagend|troc|desmarc|cancel|outra data|outro dia)/i.test(consentName_(ultimaUsuario)) &&
+               !/mudan[cç]a de data|nova data|reagend|alterad|remarc/i.test(ultimaBot) &&
+               !ativos.some(function(t) { var p = consentName_(nomeAtletaTryout_(t)).split(' ')[0]; return p && new RegExp('\\b' + p + '\\b').test(consentName_(ultimaUsuario)); })) {
+      // Fica no reagendamento quando a conversa já está nele (o "isso" que confirma a nova data) ou quando a mãe fala
+      // de um filho que já está agendado ("a julia tem dentista dia 13").
+      // Caso real (…0023): a família disse "são 3" e o modelo emendou sozinho o próximo filho, sem o convite do servidor.
+      // Sem isto a resposta seguinte ia para o prompt de reagendamento e saía um "Claro! Vamos agendar mais um atleta."
+      // no meio da conversa. Enquanto faltar atleta, segue no novo agendamento (pedidos de mudança continuam indo para o reagendamento).
+      proximo = true;
     }
   }
   return { pediu: pediu, quantidade: quantidade, proximo: proximo };
@@ -1435,8 +1595,20 @@ function processChatMessage(history, userData) {
     generationConfig: { temperature: 0.1, maxOutputTokens: 1500 }
   };
 
+  var motivosExcecao = situacaoExcepcional_(history, familia, ativos, modoNovo);
+  var cadeiaModelos  = motivosExcecao.length ? GEMINI_MODELOS_EXCECAO : GEMINI_MODELOS;
+  if (motivosExcecao.length) Logger.log('[Gemini] Situação excepcional (' + motivosExcecao.join(', ') + '): Hydrogen');
+
   try {
-    var json = chamarGemini(payload);
+    var json = chamarGemini(payload, cadeiaModelos);
+    // Resposta do Flash-Lite que quebra uma regra que ele costuma quebrar: refaz só esta mensagem no Hydrogen.
+    if (!motivosExcecao.length && GEMINI_ULTIMO_MODELO === GEMINI_LITE.modelo) {
+      var quebra = respostaQuebraRegra_(textoResposta_(json), history);
+      if (quebra) {
+        Logger.log('[Gemini] Flash-Lite quebrou a regra "' + quebra + '": refazendo no Hydrogen');
+        try { json = chamarGemini(payload, GEMINI_MODELOS_EXCECAO); } catch (eRefaz) { Logger.log('[Gemini] Refação falhou: ' + eRefaz); }
+      }
+    }
     var candidate = json.candidates[0];
 
     if (candidate.finishReason === 'MAX_TOKENS') {
@@ -1485,6 +1657,12 @@ function processChatMessage(history, userData) {
           botText = 'Falta só um detalhe! Para a ' + (bData.equipe || 'turma') + ', preciso do **nome completo (nome e sobrenome)** do aluno(a). Pode me informar? 📝';
           fase = FASE.INICIO;
           tagProcessada = false;
+        } else if (nomeNaoInformado_(bData.nome_menor, history, userData.name)) {
+          // Caso real (…0027): o modelo completou "Cauã Alves" com o sobrenome da irmã, sem perguntar. Só grava o nome
+          // que a família escreveu.
+          botText = 'Antes de eu gravar: qual é o **nome completo** de ' + String(bData.nome_menor).trim().split(/\s+/)[0] + ' (nome e sobrenome)? 📝';
+          fase = FASE.INICIO;
+          tagProcessada = false;
         } else if (namesIssue) {
           botText=namesIssue; fase=FASE.INICIO; tagProcessada=false;
         } else if (ofertaIssue) {
@@ -1515,8 +1693,19 @@ function processChatMessage(history, userData) {
     }
 
     // --- [OUTRO_ATLETA]: quem já tem agendamento pediu para agendar mais um atleta ---
+    // Caso real (…0013): a mãe já tinha dito "11, é gêmea" e "mesma turma da luiza", e o texto fixo perguntava a idade
+    // de novo. Agora o modelo responde outra vez, já com o prompt de novo agendamento, e segue com o que sabe.
+    // INICIO_PROXIMO_CURTO no começo da resposta marca a conversa como "agendando mais um" (estadoFamilia_).
     if (!modoNovo && /\[OUTRO_ATLETA\]/.test(botText)) {
       botText = INICIO_PROXIMO_ATLETA;
+      try {
+        var promptNovo = montarPromptMestre(userData, hoje, null, { pediu: true, quantidade: familia.quantidade }, ativos,
+          history.slice(0, history.length - historyParaGemini.length));
+        var json2 = chamarGemini({ system_instruction: { parts: [{ text: promptNovo }] }, contents: payload.contents, generationConfig: payload.generationConfig }, GEMINI_MODELOS_EXCECAO);
+        var texto2 = String(json2.candidates[0].content.parts[0].text || '')
+          .replace(/\[(BOOKING|REAGENDAR)\][\s\S]*?\[\/\1\]/g, '').replace(/\[OUTRO_ATLETA\]/g, '').trim();
+        if (texto2) botText = INICIO_PROXIMO_CURTO + '\n\n' + removerOpcoesComRessalva_(texto2);
+      } catch (eOutro) { Logger.log('[ERRO OUTRO_ATLETA] ' + eOutro); }
     }
 
     // --- [REAGENDAR] ---
@@ -1528,8 +1717,33 @@ function processChatMessage(history, userData) {
         var infoExataR = normalizarDadosAgendamento(rData.equipe);
         if (infoExataR) { rData.equipe = infoExataR.equipe; rData.local = infoExataR.local; }
         var alvoR = ativos.filter(function(t) { return t.id === rData.id; })[0];
-        if (alvoR && atualizarAgendamentoExistente(rData, alvoR.reschedule_count, hoje)) {
+        // Caso real (…0013): "isso" gravou a mudança, o texto do modelo perguntou de novo, e o "sim" seguinte gravou
+        // outra vez (reschedule_count 2). Agora: só grava depois do "sim" à pergunta da mudança; mesma data e turma
+        // não grava de novo; e a resposta é do servidor, dizendo o que ficou gravado.
+        var mesmaData = alvoR && String(alvoR.scheduled_at || '').slice(0, 16).replace(' ', 'T') === String(rData.data).slice(0, 16) &&
+          consentName_(alvoR.target_team) === consentName_(rData.equipe);
+        // Caso real (…0013, versão 139): a mãe confirmou "Lara para o dia 5" e a tag veio com o id da Luiza e o dia 9.
+        // A tag precisa bater com a pergunta que a família confirmou: nome do atleta e dia.
+        var perguntaR = '';
+        for (var pr = history.length - 2; pr >= 0; pr--) if (history[pr] && history[pr].role === 'model') { perguntaR = consentName_(textoMensagem_(history[pr])); break; }
+        var diaR = String(rData.data).slice(8, 10), mesR = String(rData.data).slice(5, 7);
+        var nomeAlvo = consentName_(alvoR ? nomeAtletaTryout_(alvoR) : '').split(' ')[0];
+        var outroCitado = ativos.some(function(t) { var p = consentName_(nomeAtletaTryout_(t)).split(' ')[0]; return t !== alvoR && p && p !== nomeAlvo && new RegExp('\\b' + p + '\\b').test(perguntaR); });
+        var tagNaoBate = confirmacaoValida_(history) && alvoR && (
+          (ativos.length > 1 && nomeAlvo && !new RegExp('\\b' + nomeAlvo + '\\b').test(perguntaR) && outroCitado) ||
+          !(new RegExp('\\b0?' + Number(diaR) + '\\b').test(perguntaR) || perguntaR.indexOf(diaR + '/' + mesR) >= 0));
+        if (tagNaoBate) {
+          botText = 'Desculpe, me confundi aqui e não alterei nada. 🙏 Pode me dizer de novo **qual atleta** e **para qual data** você quer mudar?';
+          fase = FASE.CONFIRMACAO;
+        } else if (!confirmacaoValida_(history)) {
+          botText = botText.replace(/\[REAGENDAR\][\s\S]*?\[\/REAGENDAR\]/g, '').trim();
+          if (!PERGUNTA_CONFIRMACAO_RE.test(botText)) botText = resumoParaConfirmar_(JSON.stringify({ nome_menor: alvoR ? alvoR.minor_name : null, equipe: rData.equipe, data: rData.data })).replace('o agendamento?', 'a mudança de data?');
+          fase = FASE.CONFIRMACAO;
+        } else if (alvoR && (mesmaData || atualizarAgendamentoExistente(rData, alvoR.reschedule_count, hoje))) {
           fase = FASE.CONCLUIDO; tagProcessada = true;
+          var mR = String(rData.data).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+          botText = (mesmaData ? '✅ Já estava assim, nada mudou: ' : '✅ Data alterada! ') + (nomeAtletaTryout_(alvoR) ? '**' + nomeAtletaTryout_(alvoR) + '**: ' : '') + '**' + rData.equipe + '**' +
+            (mR ? ', ' + mR[3] + '/' + mR[2] + '/' + mR[1] + ' às ' + mR[4] + ':' + mR[5] : '') + '. 🏐';
         }
       } catch (e) { Logger.log('[ERRO processar REAGENDAR] ' + e); }
       botText = botText.replace(/\[REAGENDAR\][\s\S]*?\[\/REAGENDAR\]/g, '').trim();
@@ -1557,6 +1771,9 @@ function processChatMessage(history, userData) {
         fase = FASE.CONFIRMACAO;
       }
     }
+
+    if (modoNovo) botText = removerOpcoesComRessalva_(botText);
+    botText = corrigirAnoNoTexto_(botText);
 
     // O modelo disse que agendou, mas nada foi gravado nesta resposta e o usuário não confirmou: não deixa a família
     // sair achando que a vaga está garantida.
@@ -1639,18 +1856,19 @@ function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos
     '   Descubra o sexo de CADA atleta pelas pistas: "ela"/"ele", "filha"/"filho", "menina"/"menino", "moleque"/"guri"/"garoto", "mocinha"/"garota", "a mais velha"/"o mais novo", "dela"/"dele" e pelo nome. Com uma pista dessas, NÃO pergunte o sexo. Atenção: "meus filhos", "as crianças", "os dois", "um tem 12 e o outro 16" NÃO dizem o sexo (o masculino em português também vale para meninas). Nesses casos NÃO suponha: se as equipes da idade forem de sexos diferentes, pergunte, por exemplo: "O de 12 anos é menino ou menina?". Se todas as equipes da idade forem MISTO, não precisa perguntar.\n' +
     '6. A tag [BOOKING] NUNCA pode sair na mesma resposta em que você pergunta "Você confirma o agendamento?". Primeiro pergunte e ESPERE a resposta do usuário; só emita a tag na resposta seguinte, depois do "Sim". O sistema descarta a tag emitida antes da confirmação.\n' +
     '7. UMA PERGUNTA POR MENSAGEM. Nunca peça dois dados na mesma mensagem (ex.: NÃO peça "o nome do atleta e o seu nome" juntos). As pessoas respondem aos poucos, em mensagens curtas e incompletas: pegue o que vier, guarde e pergunte só o que falta.\n' +
-    '8. NÃO PERGUNTE DE NOVO o que já foi dito em QUALQUER ponto da conversa (inclusive no bloco "INÍCIO DESTA CONVERSA"). Antes de cada resposta, reveja a conversa e monte para si a ficha de cada atleta: idade, sexo, nome completo, equipe, posição e data. Se o usuário se corrigir ("ele tem 15... não, 16"), vale a informação mais recente. Se a resposta for curta ("12", "sou", "a de 12"), interprete pela sua última pergunta. Se o usuário fizer uma pergunta no meio (endereço, horário, preço), responda curto e volte à pergunta pendente.\n' +
+    '8. NÃO PERGUNTE DE NOVO o que já foi dito em QUALQUER ponto da conversa (inclusive no bloco "INÍCIO DESTA CONVERSA"). Antes de cada resposta, reveja a conversa e monte para si a ficha de cada atleta: idade, sexo, nome completo, equipe, posição e data. Ex.: "o caua de 16" já diz idade (16) e sexo (menino): NÃO pergunte "idade exata" nem "menino ou menina". Se você mesmo escreve "ele"/"ela" sobre o atleta, o sexo já é conhecido. Se o usuário se corrigir ("ele tem 15... não, 16"), vale a informação mais recente. Se a resposta for curta ("12", "sou", "a de 12"), interprete pela sua última pergunta. Se o usuário fizer uma pergunta no meio (endereço, horário, preço), responda curto e volte à pergunta pendente.\n' +
     '9. O NOME de quem está conversando é "' + (userData && userData.name ? userData.name : '') + '" (veio da tela inicial). NUNCA peça o nome de quem conversa. Se for adulto agendando para si, use esse nome. Se for pai/mãe agendando o filho, esse é o nome do responsável.\n\n' +
     '📋 MÁQUINA DE PASSOS (Siga estritamente esta ordem para Novos Agendamentos):\n' +
     'PASSO 1 (IDADE): Se o usuário disser que é para filho/filha/criança, pergunte: "Qual a idade dele(a)?". Só avançe após a resposta.\n' +
+    'PASSO 1B (MENOR CONVERSANDO): Se quem conversa disser a PRÓPRIA idade e ela for menor de 18 ("tenho 15", "tenho 13 anos"), identifique NA HORA que é um(a) menor agendando para si (quem_agenda ATLETA). Na MESMA resposta, avise com gentileza que, por ser menor de idade, o agendamento precisa dos dados do pai, mãe ou responsável legal, e já faça a primeira pergunta: "Qual o nome completo do seu pai, mãe ou responsável?". Colete, um por vez, nome do responsável → WhatsApp do responsável (diferente deste) → relação, ANTES de mostrar datas. Nunca chegue à pergunta de confirmação sem esses três dados.\n' +
     'PASSO 2 (EQUIPE): Sabendo a idade (ou se for adulto), apresente as opções de Turmas adequadas do QUADRO, filtrando pela IDADE e pelo SEXO do atleta (linha "SEXO" de cada equipe). Ofereça SOMENTE turmas cuja linha "IDADES" inclui a idade do atleta (ex.: 16 anos NÃO entra em "9 a 14 anos"); nunca liste uma turma fora da faixa, nem com ressalva. Peça para o usuário escolher UMA.\n' +
     'PASSO 2B (POSIÇÃO, só equipe competitiva): pergunte para qual das POSIÇÕES ABERTAS da equipe a pessoa quer ser avaliada e deixe claro que a avaliação será SOMENTE para essa posição. Se a posição que ela quer não estiver aberta, informe quais estão e peça para escolher uma delas.\n' +
     'PASSO 3 (DADOS): A categoria e idade da EQUIPE escolhida definem os campos.\n' +
     '- Turma adulta: use o nome do próprio atleta, nome_menor:null; não peça responsável.\n' +
     '- Turma de menores: um menor de idade NUNCA pode ser agendado sem os dados do responsável legal maior de idade. Descubra quem está conversando:\n' +
-    '  a) Disse "meu filho", "minha filha", "meus filhos": é o pai/mãe. NÃO pergunte (quem_agenda RESPONSAVEL, relacao PAI_MAE).\n' +
+    '  a) Falou dos PRÓPRIOS filhos de qualquer jeito ("meu filho", "minha filha", "meus filhos", "minhas gêmeas", "meus gêmeos", "minhas meninas", "meu moleque", "a minha de 12", "sou a mãe", "sou o pai"): é o pai/mãe. NÃO pergunte se é responsável e NÃO peça o nome dele(a) (quem_agenda RESPONSAVEL, relacao PAI_MAE, nome_responsavel = o nome da tela inicial). Isso vale para TODOS os filhos da conversa: no segundo e no terceiro atleta também NÃO pergunte "o responsável também é você?".\n' +
     '  b) Avó/avô, tio/tia, padrasto/madrasta, irmão adulto ou outro adulto ("meus netos", "meu sobrinho"): pergunte UMA vez "Você é o(a) responsável legal por ele(a)?". Se responder que sim ("sou", "sou eu que cuido", "tenho a guarda"), é quem_agenda RESPONSAVEL com relacao RESPONSAVEL_LEGAL: siga como no caso do pai/mãe, com o WhatsApp DESTA conversa. Se não for, siga o caso ATLETA abaixo (pedindo os dados do pai/mãe).\n' +
-    '  c) Só é quem_agenda ATLETA quando o próprio menor está conversando ("eu tenho 15 anos", "quero jogar") ou quando o adulto disse que NÃO é o responsável.\n' +
+    '  c) Só é quem_agenda ATLETA quando o próprio menor está conversando ("eu tenho 15 anos", "quero jogar", "pra mim") ou quando o adulto disse que NÃO é o responsável. Se o próprio menor conversa, o nome dele é o da tela inicial ("' + (userData && userData.name ? userData.name : '') + '"): use-o em nome_menor e NÃO pergunte; o sexo vem desse nome e do jeito que ele(a) escreve ("mesma", "cansada"). Use quem_agenda ATLETA e peça, um por vez, o nome completo do pai/mãe, o WhatsApp dele(a) (que NÃO pode ser ' + (userData && userData.whatsapp ? userData.whatsapp : 'o número deste chat') + '; se vier igual, explique e peça outro) e a relação.\n' +
     '  O WhatsApp de quem conversa JÁ É CONHECIDO (' + (userData && userData.whatsapp ? userData.whatsapp : 'o número deste chat') + '): NUNCA peça esse número nem diga que precisa de "outro número" a um pai, mãe ou responsável legal que está conversando.\n' +
     '  • Se é o responsável conversando (quem_agenda: RESPONSAVEL): peça SOMENTE o NOME COMPLETO DO ATLETA (nome e sobrenome; se vier só o primeiro nome, peça o sobrenome). O responsável é quem conversa: nome_responsavel = "' + (userData && userData.name ? userData.name : '') + '"; não peça esse nome. O WhatsApp do responsável é o número desta conversa: ' + (userData && userData.whatsapp ? userData.whatsapp : '(o mesmo deste chat)') + '. Use "whatsapp_responsavel":null na tag. NUNCA use o TELEFONE de um técnico do QUADRO (nem nenhum outro número) como contato do responsável ou do atleta.\n' +
     '  • Se é o próprio menor ou um adulto que NÃO é o responsável (quem_agenda: ATLETA): peça o NOME COMPLETO DO ATLETA, o NOME COMPLETO DO PAI/MÃE OU RESPONSÁVEL LEGAL, o WHATSAPP DO RESPONSÁVEL com DDD (diferente do número desta conversa) e a relação. Explique com gentileza que, por ser menor de idade, o agendamento fica no nome do responsável e os avisos vão para o WhatsApp dele.\n' +
@@ -1659,7 +1877,7 @@ function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos
     'PASSO 5 (PERGUNTA DE CONFIRMAÇÃO): Quando ele escolher a data, resuma (Equipe, Posição se houver, Data, Horário e Nome) e PERGUNTE EXPLICITAMENTE: "Você confirma o agendamento?". (É PROIBIDO usar as palavras "confirmado", "registrado", "agendado" ou "alterado" nesta etapa — nada está gravado ainda —, e É PROIBIDO incluir a tag [BOOKING] nesta resposta. Termine a mensagem na pergunta e aguarde).\n' +
     'Para turma de menores, o resumo inclui o nome do atleta, o nome do responsável e o WhatsApp do responsável.\n' +
     'PASSO 6 (TAG FINAL): APENAS se o usuário respondeu "Sim" ou confirmou no Passo 5, comemore dizendo "Agendamento confirmado!". Coloque OBRIGATORIAMENTE esta tag no final da sua resposta:\n' +
-    '[BOOKING]{"equipe":"NOME DA EQUIPE","data":"YYYY-MM-DDTHH:mm","local":"Local","nome_menor":"Nome Sobrenome ou null","quem_agenda":"RESPONSAVEL ou ATLETA ou null","nome_responsavel":"Nome completo do responsavel ou null","whatsapp_responsavel":"DDD e numero do responsavel ou null","relacao":"PAI_MAE ou RESPONSAVEL_LEGAL ou null","posicao":"Levantador, Oposto, Líbero, Central, Ponteiro ou null (null só se a equipe NÃO for competitiva)"}[/BOOKING]\n\n' +
+    '[BOOKING]{"equipe":"NOME DA EQUIPE","data":"YYYY-MM-DDTHH:mm","local":"Local","idade":IDADE DO ATLETA EM ANOS,"sexo":"F ou M","nome_menor":"Nome Sobrenome ou null","quem_agenda":"RESPONSAVEL ou ATLETA ou null","nome_responsavel":"Nome completo do responsavel ou null","whatsapp_responsavel":"DDD e numero do responsavel ou null","relacao":"PAI_MAE ou RESPONSAVEL_LEGAL ou null","posicao":"Levantador, Oposto, Líbero, Central, Ponteiro ou null (null só se a equipe NÃO for competitiva)"}[/BOOKING]\n\n' +
     (familia && familia.pediu ? blocoFamilia_(ativos) : '') +
     conversaAnterior + '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
 }
