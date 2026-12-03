@@ -20,3 +20,7 @@ Não faz parte desta versão (ainda): o Apps Script não participa da matrícula
 ### Agendamento por posição aberta
 
 Equipes competitivas (marcadas no Huddle) só agendam para posição aberta pelo técnico; o assistente pergunta a posição e a avaliação é só para ela. Ver `posicao-aberta.test.cjs` e `management_panel_v2/docs/MATRICULA_V2_E_PWA.md`. Depois de atualizar `Code.gs` e `BookingConsent.gs` no repositório, é preciso colar o código no projeto Apps Script e criar uma nova implantação.
+
+### Família com mais de um atleta
+
+Exceção, não regra: um WhatsApp pode agendar mais de um atleta, um de cada vez. O prompt só ganha um bloco curto quando a família diz que são dois ou mais (detecção no servidor, sem custo de modelo); depois de cada agendamento o servidor convida para o próximo, com os dados do responsável reaproveitados. Quem já tem agendamento e pede outro atleta recebe a tag `[OUTRO_ATLETA]`. Com dois ou mais atletas, a volta ao chatbot abre a tela "Seus atletas" (`familia.js`), um cartão por atleta, e cada um abre a contagem regressiva, a jornada ou a matrícula dele. "Cadastrado" passou a ser por agendamento (ficha ligada ou mesmo telefone e mesmo nome), para o irmão de um atleta matriculado conseguir se matricular. Testes: `node --test familia.test.cjs`.

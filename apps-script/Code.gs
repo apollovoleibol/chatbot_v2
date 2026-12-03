@@ -168,25 +168,41 @@ function chamarGemini(payload) {
 // CARREGAMENTO INICIAL
 // =======================================================================
 function carregarDadosIniciais(whatsapp) {
-  var agendamento  = obterAgendamentoAtivo(whatsapp);
-  // O agendamento aprovado aponta para a ficha criada no cadastro (tryouts.athlete_id).
-  // Sem o vínculo, compara o telefone do agendamento com o do atleta e o do responsável:
-  // em equipes de base o cadastro costuma ter o número do atleta, não o de quem agendou.
-  var isCadastrado = !!(agendamento && agendamento.athlete_id) || verificarCadastroAtleta(whatsapp);
+  var hoje         = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  var lista        = obterAgendamentosDoTelefone(whatsapp);
+  var agendamento  = lista[0] || null;
+  // Cadastrado é por agendamento: a ficha ligada a ele (tryouts.athlete_id) ou uma ficha com o mesmo
+  // telefone E o mesmo nome do atleta. Só o telefone não basta: em famílias com mais de um atleta, o irmão
+  // de quem já é matriculado ficava como "cadastrado" e a matrícula nunca abria.
+  var fichas       = lista.length ? (_buscarAthletesPorTelefoneSeguro_(whatsapp) || []) : [];
+  var isCadastrado = tryoutCadastrado_(agendamento, fichas);
   var dadosChat    = buscarDadosChatSupabase(whatsapp);
 
   var statusTryout = agendamento ? agendamento.status : 'PENDING';
-  if (agendamento && agendamento.target_team) {
-    agendamento.detalhes = buscarDetalhesEquipeDoSupabase(agendamento.target_team);
+  var detalhesPorEquipe = {};
+  function detalhes(equipe) {
+    if (!(equipe in detalhesPorEquipe)) detalhesPorEquipe[equipe] = buscarDetalhesEquipeDoSupabase(equipe);
+    return detalhesPorEquipe[equipe];
   }
+  if (agendamento && agendamento.target_team) agendamento.detalhes = detalhes(agendamento.target_team);
+
+  // Tela "Seus atletas": só aparece com dois ou mais atletas; com um, nada muda.
+  var atletas = atletasDaFamilia_(lista, fichas, hoje);
+  if (atletas.length < 2) atletas = [];
+  atletas.forEach(function(a) { if (a.target_team) a.detalhes = detalhes(a.target_team); });
 
   return {
     history      : dadosChat.history,
     agendamento  : agendamento,
     fase         : dadosChat.fase,
     statusTryout : statusTryout,
-    isCadastrado : isCadastrado
+    isCadastrado : isCadastrado,
+    atletas      : atletas
   };
+}
+
+function _buscarAthletesPorTelefoneSeguro_(whatsapp) {
+  try { return _buscarAthletesPorTelefone(whatsapp); } catch(e) { Logger.log('[ERRO fichas por telefone] ' + e); return null; }
 }
 
 function buscarDadosChatSupabase(whatsapp) {
@@ -250,7 +266,7 @@ function verificarCadastroAtleta(whatsapp) {
 function _buscarAthletesPorTelefone(telefone) {
   var alvo = normalizarTelefoneComparavel(telefone);
   if (!alvo) return null;
-  var url = SUPABASE_URL + '/rest/v1/athletes?select=id,phone,parent_phone&limit=5000';
+  var url = SUPABASE_URL + '/rest/v1/athletes?select=id,full_name,phone,parent_phone&limit=5000';
   var r = JSON.parse(UrlFetchApp.fetch(url, {
     method: 'get',
     headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY },
@@ -340,8 +356,9 @@ function normalizarDadosAgendamento(equipeNome) {
 function processarReagendamentoDireto(idAgendamento, whatsapp, novaDataISO) {
   try {
     var hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
-    var agendamento = obterAgendamentoAtivo(whatsapp);
-    if (!agendamento || agendamento.id !== idAgendamento)
+    // Qualquer agendamento ativo deste WhatsApp (família com mais de um atleta), nunca o de outro número.
+    var agendamento = agendamentosAtivos_(obterAgendamentosDoTelefone(whatsapp), hoje).filter(function(t) { return t.id === idAgendamento; })[0];
+    if (!agendamento)
       return { sucesso: false, erro: 'Agendamento não encontrado.' };
     var qtd = agendamento.reschedule_count || 0;
     var ultimoReag = agendamento.last_rescheduled_at || null;
@@ -422,8 +439,15 @@ function obterAgendamentoAtivo(whatsapp) {
 }
 
 function _buscarTryoutPorTelefone(telefone) {
+  var lista = _buscarTryoutsPorTelefone(telefone);
+  return lista.length ? lista[0] : null;
+}
+
+// Todos os agendamentos não cancelados deste WhatsApp, do mais recente para o mais antigo
+// (uma família pode agendar mais de um atleta pelo mesmo número).
+function _buscarTryoutsPorTelefone(telefone) {
   var alvo = normalizarTelefoneComparavel(telefone);
-  if (!alvo) return null;
+  if (!alvo) return [];
   // Sem filtro de igualdade por telefone no banco (formatos variam entre
   // quem gravou o registro) — busca os mais recentes não-cancelados e
   // compara o telefone normalizado em memória.
@@ -435,11 +459,130 @@ function _buscarTryoutPorTelefone(telefone) {
     headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY },
     muteHttpExceptions: true, deadline: FETCH_DEADLINE
   }).getContentText());
-  if (!r || !r.length) return null;
-  for (var i = 0; i < r.length; i++) {
-    if (normalizarTelefoneComparavel(r[i].whatsapp_phone) === alvo) return r[i];
-  }
+  if (!r || !r.length) return [];
+  return r.filter(function(t) { return normalizarTelefoneComparavel(t.whatsapp_phone) === alvo; });
+}
+
+function obterAgendamentosDoTelefone(whatsapp) {
+  try { return _buscarTryoutsPorTelefone(whatsapp); }
+  catch(e) { Logger.log('[ERRO obterAgendamentosDoTelefone] ' + e); return []; }
+}
+
+// =======================================================================
+// FAMÍLIA — MAIS DE UM ATLETA NO MESMO WHATSAPP
+// =======================================================================
+// Exceção, não regra: o prompt só ganha instruções extras quando a própria família diz que são dois
+// ou mais atletas. O controle (quem já foi agendado, dados do responsável, convite para o próximo)
+// fica no servidor, porque o modelo só recebe as últimas mensagens da conversa.
+var LIMITE_DIARIO_FAMILIA = 40;
+var CONVITE_PROXIMO_ATLETA = 'Quer agendar mais um atleta agora? É só me dizer o nome completo e a idade dele(a). Se era só isso, está tudo certo! 🏐';
+var INICIO_PROXIMO_ATLETA = 'Claro! Vamos agendar mais um atleta. Qual o nome completo e a idade dele(a)? 🏐';
+var SINAL_VARIOS_ATLETAS = /\b(dois|duas|tr[eê]s|quatro|2|3|4)\s+(filh|crian|menin|garot|atletas|pequen)|\b(trig[eê]me|g[eê]me)|\b(meus|minhas)\s+(filh|crian|menin)|\boutr[oa]\s+(filh|crian|menin|atleta)|\birm[aã]o?s\b|\birm[aã]o?\s+del[ea]\b|\b(os dois|as duas|ambos|ambas)\b|\bmais (um|uma) (filh|crian|atleta)/i;
+
+function nomeAtletaTryout_(t) { return String((t && (t.minor_name || t.name)) || '').trim(); }
+
+// Mesmo atleta: primeiro nome igual e o último também (tolera nome do meio a mais ou a menos).
+function mesmoAtleta_(a, b) {
+  var x = consentName_(a).split(' ').filter(Boolean), y = consentName_(b).split(' ').filter(Boolean);
+  if (!x.length || !y.length) return false;
+  return x[0] === y[0] && x[x.length - 1] === y[y.length - 1];
+}
+
+function sinalVariosAtletas_(texto) { return SINAL_VARIOS_ATLETAS.test(String(texto || '')); }
+
+function quantidadeAtletasCitada_(texto) {
+  var t = consentName_(texto);
+  if (/\b(quatro|4)\s+(filh|crian|menin|garot|atletas)/.test(t)) return 4;
+  if (/\b(tres|3)\s+(filh|crian|menin|garot|atletas)|trigeme/.test(t)) return 3;
+  if (/\b(dois|duas|2)\s+(filh|crian|menin|garot|atletas)|\bgeme|\b(os dois|as duas|ambos|ambas)\b/.test(t)) return 2;
   return null;
+}
+
+function textoMensagem_(m) { return (m && m.parts && m.parts[0] && m.parts[0].text) || ''; }
+
+// Agendamentos que ainda podem ser reagendados: confirmados ou pendentes; um antigo só conta se a data for recente.
+function agendamentosAtivos_(lista, hoje) {
+  var limite = Utilities.formatDate(new Date(new Date(hoje + 'T12:00:00').getTime() - 30 * 86400000), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  return (lista || []).filter(function(t, i) {
+    if (t.status !== 'CONFIRMED' && t.status !== 'PENDING') return false;
+    return i === 0 || String(t.scheduled_at || '').slice(0, 10) >= limite;
+  });
+}
+
+// pediu: a família disse que são vários atletas (ou o assistente já abriu o próximo agendamento).
+// proximo: a conversa agora é o agendamento de mais um atleta (o prompt volta a ser o de novo agendamento).
+function estadoFamilia_(history, ativos) {
+  history = history || [];
+  var pediu = false, quantidade = null, ultimoConvite = -1;
+  for (var i = 0; i < history.length; i++) {
+    var txt = textoMensagem_(history[i]);
+    if (history[i].role === 'user') {
+      if (sinalVariosAtletas_(txt)) { pediu = true; quantidade = quantidadeAtletasCitada_(txt) || quantidade; }
+    } else if (txt.indexOf(CONVITE_PROXIMO_ATLETA) >= 0 || txt.indexOf(INICIO_PROXIMO_ATLETA) >= 0) {
+      pediu = true; ultimoConvite = i;
+    }
+  }
+  var ultimaUsuario = '';
+  for (var j = history.length - 1; j >= 0; j--) if (history[j].role === 'user') { ultimaUsuario = textoMensagem_(history[j]); break; }
+  var proximo = false;
+  if (ativos && ativos.length) {
+    if (sinalVariosAtletas_(ultimaUsuario)) proximo = true;
+    else if (ultimoConvite >= 0 && history.length - ultimoConvite <= 8) {
+      var resposta = '';
+      for (var k = ultimoConvite + 1; k < history.length; k++) if (history[k].role === 'user') { resposta = textoMensagem_(history[k]); break; }
+      proximo = !/^\s*(n[aã]o|nao|s[oó] (isso|esse|essa)|era s[oó]|obrigad|valeu|tudo certo)/i.test(resposta);
+    }
+  }
+  return { pediu: pediu, quantidade: quantidade, proximo: proximo };
+}
+
+// Bloco curto, só nas conversas de famílias com mais de um atleta.
+function blocoFamilia_(ativos) {
+  var txt = '\n👨‍👩‍👧 MAIS DE UM ATLETA: agende UM POR VEZ. Conclua os passos até a tag [BOOKING] de um atleta e só depois comece o próximo.';
+  if (ativos && ativos.length) {
+    txt += ' Já agendados neste WhatsApp (NÃO agende de novo): ' + ativos.map(function(t) {
+      return nomeAtletaTryout_(t) + ' (' + t.target_team + ', ' + String(t.scheduled_at || '').slice(0, 16) + ')';
+    }).join('; ') + '.';
+    var g = null;
+    for (var i = 0; i < ativos.length && !g; i++) {
+      var bc = ativos[i].booking_consent;
+      if (ativos[i].minor_name && bc && bc.guardianName && bc.guardianPhone) g = bc;
+    }
+    if (g) txt += ' Responsável já informado: ' + g.guardianName + ', ' + (g.guardianRelationship === 'LEGAL_GUARDIAN' ? 'RESPONSAVEL_LEGAL' : 'PAI_MAE') +
+      ', WhatsApp ' + g.guardianPhone + ', quem_agenda ' + (g.declaredBy === 'MINOR' ? 'ATLETA' : 'RESPONSAVEL') +
+      '. Reaproveite esses dados sem perguntar de novo (só confirme no resumo); para o próximo atleta de menor idade, peça o nome completo e a idade.';
+  }
+  return txt + '\n\n';
+}
+
+// Ficha já criada para ESTE agendamento: vínculo gravado, status final, ou ficha com o mesmo telefone E o mesmo nome.
+// (Antes bastava o telefone: o irmão de um atleta matriculado aparecia como já cadastrado e não conseguia se matricular.)
+function tryoutCadastrado_(t, fichas) {
+  if (!t) return false;
+  if (t.athlete_id || t.status === 'ENROLLED' || t.status === 'TECNOFIT') return true;
+  var nome = nomeAtletaTryout_(t);
+  return (fichas || []).some(function(f) { return mesmoAtleta_(f.full_name, nome); });
+}
+
+// Atletas que aparecem na tela "Seus atletas": um cartão por atleta (o agendamento mais recente de cada um),
+// sem os resultados antigos de outros ciclos.
+function atletasDaFamilia_(lista, fichas, hoje) {
+  var limite = Utilities.formatDate(new Date(new Date(hoje + 'T12:00:00').getTime() - 120 * 86400000), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  var vistos = [], out = [];
+  (lista || []).forEach(function(t) {
+    var nome = nomeAtletaTryout_(t);
+    if (vistos.some(function(v) { return mesmoAtleta_(v, nome); })) return;
+    vistos.push(nome);
+    var cadastrado = tryoutCadastrado_(t, fichas);
+    var recente = String(t.scheduled_at || t.created_at || '').slice(0, 10) >= limite;
+    var emAberto = t.status === 'CONFIRMED' || t.status === 'PENDING' || t.status === 'IN_EVALUATION' ||
+      ((t.status === 'APPROVED' || t.status === 'IN_REGISTRATION') && !cadastrado);
+    if (!recente && !emAberto) return;
+    out.push({ id: t.id, status: t.status, target_team: t.target_team, target_location: t.target_location, scheduled_at: t.scheduled_at,
+      position: t.position || null, minor_name: t.minor_name || null, name: t.name, team_id: t.team_id || null,
+      reschedule_count: t.reschedule_count || 0, athlete_id: t.athlete_id || null, atleta: nome, isCadastrado: cadastrado });
+  });
+  return out;
 }
 
 // -----------------------------------------------------------------------
@@ -538,8 +681,8 @@ function registrarAgendamento(whatsapp, nome, data) {
 
 function atualizarAgendamentoExistente(novaData, qtdAtual, hoje) {
   try {
-    var existing=obterAgendamentoAtivo(BOOKING_CONTACT_PHONE);
-    if(!existing || existing.id!==novaData.id) return false;
+    var existing=obterAgendamentosDoTelefone(BOOKING_CONTACT_PHONE).filter(function(t){ return t.id===novaData.id && (t.status==='CONFIRMED' || t.status==='PENDING'); })[0];
+    if(!existing) return false;
     var novoTeamId = buscarTeamId(novaData.equipe);
 
     var res = UrlFetchApp.fetch(SUPABASE_URL + '/rest/v1/tryouts?id=eq.' + novaData.id, {
@@ -1109,9 +1252,10 @@ function processarCadastro(formData) {
 // =======================================================================
 // BACKUP SERVER-SIDE
 // =======================================================================
-function recuperarAgendamentoDoHistorico(whatsapp, nome, history) {
-  var existente = obterAgendamentoAtivo(whatsapp);
-  if (existente && (existente.status === 'CONFIRMED' || existente.status === 'PENDING'))
+function recuperarAgendamentoDoHistorico(whatsapp, nome, history, proximoAtleta) {
+  var hojeR = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  var ativos = agendamentosAtivos_(obterAgendamentosDoTelefone(whatsapp), hojeR);
+  if (ativos.length && !proximoAtleta)
     return { status: 'skip', motivo: 'booking_existente' };
 
   var trechoHistorico = history.slice(-15).map(function(m) {
@@ -1136,6 +1280,9 @@ function recuperarAgendamentoDoHistorico(whatsapp, nome, history) {
     if (extracted.erro || !extracted.equipe || !extracted.data) return { status: 'erro' };
 
     if (!validarNomeMenor(extracted.equipe, extracted.nome_menor).valido) extracted.nome_menor = null;
+    var nomeExtraido = extracted.nome_menor || nome;
+    if (ativos.some(function(t) { return mesmoAtleta_(nomeAtletaTryout_(t), nomeExtraido); }))
+      return { status: 'skip', motivo: 'atleta_ja_agendado' };
     extracted.data = sanitizarDataParaISO(extracted.data);
     var infoExata = normalizarDadosAgendamento(extracted.equipe);
     if (infoExata) { extracted.equipe = infoExata.equipe; extracted.local = infoExata.local; }
@@ -1156,13 +1303,20 @@ function processChatMessage(history, userData) {
   const hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
 
   const dadosChat = buscarDadosChatlogs(userData.whatsapp, hoje);
-  if (dadosChat.mensagensHoje >= LIMITE_DIARIO)
+  // Família agendando mais de um atleta tem uma folga no limite diário (cada agendamento leva umas dez mensagens).
+  var limiteHoje = estadoFamilia_(history, []).pediu ? LIMITE_DIARIO_FAMILIA : LIMITE_DIARIO;
+  if (dadosChat.mensagensHoje >= limiteHoje)
     return { text: '⛔ Limite diário atingido. Retorne amanhã! 🏐', confetti: false, telemetryFailure: true };
 
-  var infoAgendamento    = obterAgendamentoAtivo(userData.whatsapp);
+  var agendamentos       = obterAgendamentosDoTelefone(userData.whatsapp);
+  var infoAgendamento    = agendamentos[0] || null;
+  var ativos             = agendamentosAtivos_(agendamentos, hoje);
+  var familia            = estadoFamilia_(history, ativos);
   var fase               = (dadosChat.fase === FASE.CONCLUIDO) ? FASE.CONCLUIDO : FASE.INICIO;
-  var isAgendamentoAtivo = infoAgendamento && (infoAgendamento.status === 'CONFIRMED' || infoAgendamento.status === 'PENDING');
-  var systemInstruction  = montarPromptMestre(userData, hoje, isAgendamentoAtivo ? infoAgendamento : null);
+  var isAgendamentoAtivo = ativos.length > 0;
+  // Novo agendamento: ninguém ativo, ou a família está agendando mais um atleta.
+  var modoNovo           = !isAgendamentoAtivo || familia.proximo;
+  var systemInstruction  = montarPromptMestre(userData, hoje, modoNovo ? null : ativos, familia, ativos);
   var historyParaGemini  = history.length > MAX_HISTORY_MSGS ? history.slice(history.length - MAX_HISTORY_MSGS) : history;
 
   var payload = {
@@ -1185,10 +1339,13 @@ function processChatMessage(history, userData) {
 
     // --- [BOOKING] ---
     var bookingMatch = botText.match(/\[BOOKING\]([\s\S]*?)\[\/BOOKING\]/);
-    if (bookingMatch && !isAgendamentoAtivo) {
+    var textoFinalFamilia = '';
+    if (bookingMatch && modoNovo) {
       tagProcessada = true;
       try {
         var bData = JSON.parse(bookingMatch[1].replace(/`{3}json|`{3}/g, '').trim());
+        var nomeNovo = bData.nome_menor || userData.name;
+        var jaAgendado = ativos.filter(function(t) { return mesmoAtleta_(nomeAtletaTryout_(t), nomeNovo); })[0];
         bData.data = corrigirAnoFuturo_(sanitizarDataParaISO(bData.data));
         var infoExata = normalizarDadosAgendamento(bData.equipe);
         if (infoExata) { bData.equipe = infoExata.equipe; bData.local = infoExata.local; }
@@ -1198,7 +1355,11 @@ function processChatMessage(history, userData) {
         var ofertaIssue = verificarOferta_(bData.equipe, bData.data);
         var positionIssue = null;
         try { var equipeBooking = buscarEquipeAgendamento_(bData.equipe); bookingPositionForTeam_(equipeBooking, equipeBooking.competitive === true ? buscarPosicoesAbertas_(equipeBooking.id) : [], bData.posicao); } catch(positionError) { positionIssue = positionError.message; }
-        if (!validacao.valido) {
+        if (jaAgendado) {
+          // O modelo repetiu a tag de quem já está agendado (o resumo continua no histórico): não grava de novo.
+          botText = '✅ ' + nomeAtletaTryout_(jaAgendado) + ' já está agendado(a) em ' + jaAgendado.target_team + '.' + (familia.pediu ? '\n\n' + CONVITE_PROXIMO_ATLETA : '');
+          tagProcessada = false;
+        } else if (!validacao.valido) {
           botText = 'Falta só um detalhe! Para a ' + (bData.equipe || 'turma') + ', preciso do **nome completo (nome e sobrenome)** do aluno(a). Pode me informar? 📝';
           fase = FASE.INICIO;
           tagProcessada = false;
@@ -1212,6 +1373,9 @@ function processChatMessage(history, userData) {
           if (registrarAgendamento(userData.whatsapp, userData.name, bData)) {
             enviarEmailAgendamento(bData, BOOKING_LAST_RESULT.name, userData.whatsapp);
             fase = FASE.CONCLUIDO;
+            // Família com mais de um atleta: o servidor convida para o próximo (texto fixo, sem custo de modelo),
+            // até chegar à quantidade que a família informou.
+            if (familia.pediu && !(familia.quantidade && ativos.length + 1 >= familia.quantidade)) textoFinalFamilia = '\n\n' + CONVITE_PROXIMO_ATLETA;
           } else {
             botText = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').trim();
             botText += '\n\n⚠️ Houve um problema técnico ao registrar sua vaga. Por favor, tente confirmar novamente. Se o erro persistir, acesse nosso [WhatsApp](https://wa.me/5541999147597) para concluir manualmente.';
@@ -1223,18 +1387,24 @@ function processChatMessage(history, userData) {
         botText = 'Não consegui processar os dados do agendamento. Pode repetir sua confirmação? 🏐';
         fase = FASE.CONFIRMACAO;
       }
-      botText = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').trim();
+      botText = botText.replace(/\[BOOKING\][\s\S]*?\[\/BOOKING\]/g, '').trim() + textoFinalFamilia;
+    }
+
+    // --- [OUTRO_ATLETA]: quem já tem agendamento pediu para agendar mais um atleta ---
+    if (!modoNovo && /\[OUTRO_ATLETA\]/.test(botText)) {
+      botText = INICIO_PROXIMO_ATLETA;
     }
 
     // --- [REAGENDAR] ---
     var updateMatch = botText.match(/\[REAGENDAR\]([\s\S]*?)\[\/REAGENDAR\]/);
-    if (updateMatch && isAgendamentoAtivo) {
+    if (updateMatch && !modoNovo) {
       try {
         var rData = JSON.parse(updateMatch[1].replace(/`{3}json|`{3}/g, '').trim());
         rData.data = corrigirAnoFuturo_(sanitizarDataParaISO(rData.data));
         var infoExataR = normalizarDadosAgendamento(rData.equipe);
         if (infoExataR) { rData.equipe = infoExataR.equipe; rData.local = infoExataR.local; }
-        if (atualizarAgendamentoExistente(rData, infoAgendamento.reschedule_count, hoje)) {
+        var alvoR = ativos.filter(function(t) { return t.id === rData.id; })[0];
+        if (alvoR && atualizarAgendamentoExistente(rData, alvoR.reschedule_count, hoje)) {
           fase = FASE.CONCLUIDO; tagProcessada = true;
         }
       } catch (e) { Logger.log('[ERRO processar REAGENDAR] ' + e); }
@@ -1246,7 +1416,8 @@ function processChatMessage(history, userData) {
       try {
         var backupResult = recuperarAgendamentoDoHistorico(
           userData.whatsapp, userData.name,
-          history.concat([{ role: 'model', parts: [{ text: botText }] }])
+          history.concat([{ role: 'model', parts: [{ text: botText }] }]),
+          isAgendamentoAtivo && familia.proximo
         );
         if (backupResult.status === 'recuperado') {
           tagProcessada = true; fase = FASE.CONCLUIDO;
@@ -1283,8 +1454,26 @@ function processChatMessage(history, userData) {
 // =======================================================================
 // PROMPT MESTRE
 // =======================================================================
-function montarPromptMestre(userData, hoje, infoAgendamento) {
+// ativosParaReagendar: agendamentos ativos quando a conversa é de reagendamento (null = novo agendamento).
+// familia/ativos: só acrescentam texto quando a família disse que são vários atletas.
+function montarPromptMestre(userData, hoje, ativosParaReagendar, familia, ativos) {
   var quadro = obterQuadroDoSupabase();
+  // Compatível com a chamada antiga (um agendamento só).
+  if (ativosParaReagendar && !Array.isArray(ativosParaReagendar)) ativosParaReagendar = [ativosParaReagendar];
+  var infoAgendamento = ativosParaReagendar && ativosParaReagendar.length ? ativosParaReagendar[0] : null;
+
+  if (infoAgendamento && ativosParaReagendar.length > 1) {
+    return 'Você é o Assistente da Apollo. Este WhatsApp JÁ POSSUI agendamentos ativos de mais de um atleta:\n' +
+      ativosParaReagendar.map(function(t) { return '- ' + nomeAtletaTryout_(t) + ': "' + t.target_team + '" em "' + t.scheduled_at + '" (id ' + t.id + ')'; }).join('\n') + '\n' +
+      'Se ele pedir para REAGENDAR:\n' +
+      '1. Pergunte para qual atleta, se não estiver claro, e mostre as datas futuras disponíveis da equipe dele no QUADRO abaixo.\n' +
+      '2. Após ele escolher, resuma e pergunte: "Confirma a mudança de data?"\n' +
+      '3. Se confirmar, comemore e insira a tag exata no final, com o id do atleta escolhido:\n' +
+      '[REAGENDAR]{"id":"ID","equipe":"NOME","data":"YYYY-MM-DDTHH:mm","local":"LOCAL"}[/REAGENDAR]\n' +
+      'Se ele quiser agendar OUTRO atleta, responda somente: [OUTRO_ATLETA]\n\n' +
+      '✍️ FORMATAÇÃO OBRIGATÓRIA: NUNCA use asterisco solto (*) ou cerquilha (#). Use 👉 antes de cada data ou opção listada. Negrito = **texto**, itálico = _texto_, sublinhado = __texto__. Use emojis com moderação.\n\n' +
+      '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
+  }
 
   if (infoAgendamento) {
     return 'Você é o Assistente da Apollo. O usuário JÁ POSSUI um agendamento ativo em "' + infoAgendamento.target_team + '" para "' + infoAgendamento.scheduled_at + '".\n' +
@@ -1292,7 +1481,8 @@ function montarPromptMestre(userData, hoje, infoAgendamento) {
       '1. Mostre as datas futuras disponíveis do QUADRO abaixo.\n' +
       '2. Após ele escolher, resuma e pergunte: "Confirma a mudança de data?"\n' +
       '3. Se confirmar, comemore e insira a tag exata no final:\n' +
-      '[REAGENDAR]{"id":"' + infoAgendamento.id + '","equipe":"NOME","data":"YYYY-MM-DDTHH:mm","local":"LOCAL"}[/REAGENDAR]\n\n' +
+      '[REAGENDAR]{"id":"' + infoAgendamento.id + '","equipe":"NOME","data":"YYYY-MM-DDTHH:mm","local":"LOCAL"}[/REAGENDAR]\n' +
+      'Se ele quiser agendar OUTRO atleta, responda somente: [OUTRO_ATLETA]\n\n' +
       '✍️ FORMATAÇÃO OBRIGATÓRIA: NUNCA use asterisco solto (*) ou cerquilha (#). Use 👉 antes de cada data ou opção listada. Negrito = **texto**, itálico = _texto_, sublinhado = __texto__. Use emojis com moderação.\n\n' +
       '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
   }
@@ -1326,6 +1516,7 @@ function montarPromptMestre(userData, hoje, infoAgendamento) {
     'Para turma de menores, o resumo inclui o nome do atleta, o nome do responsável e o WhatsApp do responsável.\n' +
     'PASSO 6 (TAG FINAL): APENAS se o usuário respondeu "Sim" ou confirmou no Passo 5, comemore dizendo "Agendamento confirmado!". Coloque OBRIGATORIAMENTE esta tag no final da sua resposta:\n' +
     '[BOOKING]{"equipe":"NOME DA EQUIPE","data":"YYYY-MM-DDTHH:mm","local":"Local","nome_menor":"Nome Sobrenome ou null","quem_agenda":"RESPONSAVEL ou ATLETA ou null","nome_responsavel":"Nome completo do responsavel ou null","whatsapp_responsavel":"DDD e numero do responsavel ou null","relacao":"PAI_MAE ou RESPONSAVEL_LEGAL ou null","posicao":"Levantador, Oposto, Líbero, Central, Ponteiro ou null (null só se a equipe NÃO for competitiva)"}[/BOOKING]\n\n' +
+    (familia && familia.pediu ? blocoFamilia_(ativos) : '') +
     '🏐 QUADRO OFICIAL DE EQUIPES E DATAS:\n' + quadro;
 }
 

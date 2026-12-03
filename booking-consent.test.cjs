@@ -30,7 +30,7 @@ test('nothing is stored for a minor without guardian data; stored booking carrie
   assert.equal(writes[0].name,'Responsavel Adulto');assert.equal(writes[0].status,'CONFIRMED');assert.equal(writes[0].whatsapp_phone,CHAT);assert.equal(writes[0].booking_consent.guardianPhone,'41933334444');});
 
 test('history recovery applies the same rule',()=>{const {c,writes}=scope();let extracted={equipe:'Base',data:'2026-11-01T12:00',nome_menor:'Atleta Menor',quem_agenda:'ATLETA'};
-  c.obterAgendamentoAtivo=()=>null;c.normalizarDadosAgendamento=()=>null;c.chamarGemini=()=>({candidates:[{content:{parts:[{text:JSON.stringify(extracted)}]}}]});c.enviarEmailAgendamento=()=>{};c.atualizarFaseSupabase=()=>{};
+  c.Utilities={formatDate:()=>'2026-12-02'};c.obterAgendamentosDoTelefone=()=>[];c.normalizarDadosAgendamento=()=>null;c.chamarGemini=()=>({candidates:[{content:{parts:[{text:JSON.stringify(extracted)}]}}]});c.enviarEmailAgendamento=()=>{};c.atualizarFaseSupabase=()=>{};
   assert.equal(c.recuperarAgendamentoDoHistorico(CHAT,'Atleta Menor',[]).status,'erro');assert.equal(writes.length,0);
   Object.assign(extracted,{nome_responsavel:'Responsavel Adulto',whatsapp_responsavel:'41933334444',relacao:'PAI_MAE'});
   assert.equal(c.recuperarAgendamentoDoHistorico(CHAT,'Atleta Menor',[]).status,'recuperado');assert.equal(writes[0].status,'CONFIRMED');});
