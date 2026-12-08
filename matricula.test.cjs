@@ -39,7 +39,7 @@ test('envio do menor: o responsável paga e entra; o atleta não envia CPF vazio
 
 test('o aceite assina versão, atleta, pagador, plano, início e valor', () => {
   const text = JSON.parse(t.acceptanceText(adult, { startDate: '2027-02-20', cents: 2857 }, '2027-02-17T10:00:00Z'));
-  assert.equal(JSON.stringify([text.version, text.startDate, text.firstCents, text.planDays]), JSON.stringify(['contrato-2027-v1', '2027-02-20', 2857, 2]));
+  assert.equal(JSON.stringify([text.version, text.startDate, text.firstCents, text.planDays]), JSON.stringify(['contrato-2027-v2', '2027-02-20', 2857, 2]));
 });
 
 test('a tela de resultado mostra a conta, o Pix e o botão; depois de pago, o acesso ao Huddle', () => {
