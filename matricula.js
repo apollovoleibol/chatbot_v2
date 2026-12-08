@@ -9,7 +9,9 @@
   var HUDDLE_URL = 'https://apollovoleibol.github.io/management_panel_v2/area-do-atleta.html?origem=matricula';
   var CONTRACT_URL = 'https://apollovoleibol.github.io/management_panel_v2/contrato-2027.html';
   var REGULATION_URL = 'https://apollovoleibol.github.io/management_panel_v2/regulamento-2027.html';
-  var CONTRACT_VERSION = 'contrato-2027-v1';
+  // Versão do contrato aceito: a que o servidor informa (função enroll, action 'options'); a constante só vale se ela faltar.
+  var CONTRACT_VERSION = 'contrato-2027-v2';
+  function contractVersion() { return (state.options && state.options.contractVersion) || CONTRACT_VERSION; }
 
   var state = { options: null, optionsKey: '', result: null, polling: null };
 
@@ -47,7 +49,7 @@
         parent: minor ? { name: d.resp_nome, cpf: digits(d.resp_cpf), rg: d.resp_rg, phone: digits(d.resp_whatsapp), email: d.resp_email } : undefined,
         anamnesis: anamnesis
       },
-      contract: { version: CONTRACT_VERSION, hash: ctx.hash },
+      contract: { version: contractVersion(), hash: ctx.hash },
       consents: { contract: d.aceite_contrato === 'sim', health: d.declaracao_aceite === 'concordo', image: d.declaracao_aceite === 'concordo' }
     };
   }
@@ -57,7 +59,7 @@
   }
   // O que o aceite do contrato "assina": versão + quem aceita + o que foi contratado e quando.
   function acceptanceText(d, option, when) {
-    return JSON.stringify({ version: CONTRACT_VERSION, athlete: d.nome_atleta, birth: d.nascimento, payer: digits(isMinorBr(d.nascimento) ? d.resp_cpf : d.cpf),
+    return JSON.stringify({ version: contractVersion(), athlete: d.nome_atleta, birth: d.nascimento, payer: digits(isMinorBr(d.nascimento) ? d.resp_cpf : d.cpf),
       planDays: d.planDays, weekdays: d.weekdays, startDate: option.startDate, firstCents: option.cents, at: when });
   }
 
