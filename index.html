@@ -737,7 +737,7 @@
   </div>
 
   <script src="metrics.js?v=2"></script>
-  <script src="matricula.js?v=3"></script>
+  <script src="matricula.js?v=4"></script>
   <script src="familia.js?v=1"></script>
   <script>
     // =========================================================
@@ -1824,6 +1824,9 @@
           if(data.erro) return;
           const ruaEl = document.querySelector('[name="f_rua"]');
           if(ruaEl && !ruaEl.value.trim()) ruaEl.value = data.logradouro||'';
+          [['f_bairro', data.bairro], ['f_cidade', data.localidade], ['f_uf', data.uf]].forEach(function(p){
+            const el = document.querySelector('[name="'+p[0]+'"]'); if(el && !el.value.trim()) el.value = p[1]||'';
+          });
         })
         .catch(function(){});
     }
@@ -1847,6 +1850,12 @@
     // inexistentes como "00/00/0000" ou "31/02/2020", que a coluna DATE do
     // Postgres rejeita com "date/time field value out of range" — erro que só
     // aparecia no banco, nunca no formulário).
+    // Mesma regra de nome da rematrícula (e do servidor): só letras, nome e sobrenome com 2+ letras
+    function fwNameOk(v) {
+      const s = String(v||'').replace(/\s+/g,' ').trim();
+      if(!/^[A-Za-zÀ-ÖØ-öø-ÿ'’-]+( [A-Za-zÀ-ÖØ-öø-ÿ'’-]+)+$/.test(s)) return false;
+      return s.split(' ').filter(function(w){ return w.length>=2 && ['da','de','do','das','dos','e'].indexOf(w.toLowerCase())<0; }).length>=2;
+    }
     function fwIsValidDateBR(v) {
       const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v);
       if(!m) return false;
@@ -1911,7 +1920,9 @@
       const isMinor = !!(ag && ag.minor_name && ag.minor_name.trim());
       const athleteName = isMinor ? (ag.minor_name||'') : (ag&&ag.name||'');
       const whatsapp = (ag&&ag.whatsapp_phone)||'';
-      const emergencyPreFill = isMinor ? (formatarNome((ag&&ag.name)||'') + ' - ' + whatsapp) : '';
+      // Contato de emergência em três partes, como na rematrícula (o menor já vem com o responsável que agendou)
+      const emergencyName = isMinor ? formatarNome((ag&&ag.name)||'') : '';
+      const emergencyPhone = isMinor ? whatsapp : '';
       const teamName = (ag&&ag.target_team)||'';
       const det = (ag&&ag.detalhes)||{};
       const plans = det.available_payment_plans||[];
@@ -1930,10 +1941,15 @@
             {id:'email', title:'E-mail', type:'EMAIL', required:true},
             {id:'cep', title:'CEP', type:'CEP', required:true},
             {id:'rua', title:'Rua / Avenida', type:'TEXT', required:true, placeholder:'Preenchido automaticamente pelo CEP'},
-            {id:'numero', title:'Número', type:'TEXT', required:true, placeholder:'Ex: 123'},
+            {id:'numero', title:'Número', type:'TEXT', required:true, placeholder:'Ex: 123 (ou S/N)'},
             {id:'complemento', title:'Complemento', type:'TEXT', required:false, placeholder:'Apto, Bloco, Casa... (opcional)'},
+            {id:'bairro', title:'Bairro', type:'TEXT', required:true, placeholder:'Preenchido automaticamente pelo CEP'},
+            {id:'cidade', title:'Cidade', type:'TEXT', required:true, placeholder:'Preenchido automaticamente pelo CEP'},
+            {id:'uf', title:'Estado (UF)', type:'UF', required:true, placeholder:'PR'},
             {id:'whatsapp', title:'WhatsApp do(a) atleta', type:'PHONE', required:true, prefill:whatsapp},
-            {id:'emergencia', title:'Contato de emergência', type:'TEXT', required:true, prefill:emergencyPreFill, placeholder:'Nome - (XX) XXXXX-XXXX'},
+            {id:'emerg_nome', title:'Contato de emergência: nome completo', type:'TEXT', required:true, prefill:emergencyName, placeholder:'Nome e sobrenome'},
+            {id:'emerg_parentesco', title:'Parentesco ou relação', type:'SELECT', required:true, choices:['Mãe','Pai','Responsável legal','Avó','Avô','Irmã','Irmão','Tia','Tio','Cônjuge','Companheiro(a)','Filha','Filho','Amigo(a)','Outro parente']},
+            {id:'emerg_tel', title:'Telefone do contato de emergência', type:'PHONE', required:true, prefill:emergencyPhone},
           ]
         },
         {
@@ -1978,7 +1994,7 @@
         {
           id:'anamnese-3', title:'ANAMNESE – PARTE 3',
           items:[
-            {id:'q10', title:'10. Tem histórico de algum destes quadros de saúde?', type:'CHECKBOX_MULTI', required:true, exclusive:'Não tenho histórico familiar', choices:['Sedentarismo','Doenças cardíacas','Não tenho histórico familiar']},
+            {id:'q10', title:'10. Tem histórico de algum destes quadros de saúde?', type:'CHECKBOX_MULTI', required:true, exclusive:'Não tenho histórico', choices:['Sedentarismo','Doenças cardíacas','Não tenho histórico']},
             {id:'q11', title:'11. Possui alguma doença de tratamento contínuo?', type:'YES_NO_COND', required:true, condLabel:'Qual/quais?'},
             {id:'q12', title:'12. Já foi diagnosticado(a) ou tratado(a) com problemas de:', type:'CHECKBOX_MULTI', required:true, exclusive:'Nunca tive nenhum desses problemas', choices:['Doenças cardiovasculares','Hipertensão (pressão alta)','Colesterol ou Triglicerídeos alto','Alteração na tireóide','Alteração circulatória ou vascular','Dores no peito','Diabetes','Epilepsia','Artrite/artrose','Hérnia de disco','Enfarto','Obesidade','Depressão','Ciatalgia','Fibromialgia','AVC','Câncer','Asma','Lombalgia','Varizes','Nunca tive nenhum desses problemas']},
             {id:'q13', title:'13. Tem histórico familiar de doenças coronarianas e/ou hipertensão?', type:'CHECKBOX_MULTI', required:true, exclusive:'Não tenho histórico familiar', choices:['Pai','Mãe','Avô/avó','Irmão/irmã','Não tenho histórico familiar']},
@@ -1988,7 +2004,10 @@
         },
         {
           id:'declaracao', title:'DECLARAÇÃO DE RESPONSABILIDADE E USO DE IMAGEM', isLast:true,
-          items:[{id:'declaracao_aceite', type:'DECLARATION', required:true, title:'Estou ciente e concordo.'}]
+          items:[{id:'declaracao_aceite', type:'DECLARATION', required:true, title:'Estou ciente e concordo.'},
+            {id:'uso_imagem', title:'Uso de imagem, voz e nome do(a) atleta', type:'MULTIPLE_CHOICE', required:true,
+              help:'Uso gratuito da imagem, da voz e do nome do(a) atleta, em fotos e vídeos de treinos, jogos e eventos, só para fins institucionais, esportivos e de comunicação da Apollo (redes sociais, site, materiais impressos e vídeos), sem uso ofensivo e sem venda a terceiros. É uma escolha à parte: não autorizar não impede a matrícula.',
+              choices:[{value:'sim'},{value:'nao'}], labels:{sim:'Autorizo', nao:'Não autorizo'}}]
         },
       ];
     }
@@ -2091,6 +2110,13 @@
         case 'DATE_BR':
           html += '<input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="DD/MM/AAAA" maxlength="10" inputmode="numeric" class="glass-input w-full h-[54px] px-5 rounded-[18px]" oninput="fwMaskDate(this)">';
           break;
+        case 'UF':
+          html += '<input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="PR" maxlength="2" autocapitalize="characters" class="glass-input w-full h-[54px] px-5 rounded-[18px]" oninput="this.value=this.value.replace(/[^A-Za-z]/g,\'\').toUpperCase()">';
+          break;
+        case 'SELECT':
+          html += '<select name="f_'+item.id+'" class="glass-input w-full h-[54px] px-5 rounded-[18px]"><option value="">Selecione</option>'
+            + item.choices.map(function(c){ return '<option'+(prefill===c?' selected':'')+'>'+esc(c)+'</option>'; }).join('') + '</select>';
+          break;
         case 'CEP':
           html += '<input type="text" name="f_'+item.id+'" value="'+esc(prefill)+'" placeholder="00000-000" maxlength="9" inputmode="numeric" class="glass-input w-full h-[54px] px-5 rounded-[18px]" oninput="fwMaskCEP(this)" onblur="fwLookupCEP(this.value)">';
           break;
@@ -2154,8 +2180,6 @@
           const declChk = fwData[item.id] ? 'checked' : '';
           html += '<div class="text-[13px] text-gray-700 dark:text-gray-300 leading-relaxed space-y-4 mb-8">'
             + '<p>Declaro, para os devidos fins, que todas as informações fornecidas nesta ficha de anamnese são verdadeiras e de minha inteira responsabilidade, prestadas de forma livre e espontânea. Reconheço, ainda, que sou responsável pela minha própria integridade física e/ou pela integridade de meus dependentes legais, especialmente no que se refere à aptidão para a prática de atividades físicas, eximindo a organização responsável de qualquer responsabilidade por eventuais consequências decorrentes da omissão ou falsidade dessas informações.</p>'
-            + '<p>Autorizo, de forma gratuita, irrevogável e por prazo indeterminado, a captação, utilização e divulgação da minha imagem e/ou de meus dependentes legais, bem como voz e nome, em fotos, vídeos e gravações de áudio realizados durante atividades, treinos, eventos, jogos e demais ações vinculadas ao projeto. Esta autorização inclui o uso em materiais promocionais, institucionais, publicitários ou educacionais, físicos ou digitais, inclusive em redes sociais, sites e outros meios de comunicação, a critério da organização.</p>'
-            + '<p>Declaro estar ciente de que a presente autorização é concedida a título gratuito, não sendo devida qualquer remuneração, compensação ou reembolso pela utilização da imagem, voz ou nome, e que não há limitação territorial para o uso do material, podendo este ser utilizado no Brasil e/ou no exterior.</p>'
             + '</div>'
             + '<label class="cd-radio-label"><input type="checkbox" name="f_'+item.id+'" value="concordo" '+declChk+' class="accent-apollo-red flex-shrink-0 mt-0.5"><span class="font-semibold text-apollo-navy dark:text-white">'+item.title+'</span></label>';
           break;
@@ -2257,6 +2281,11 @@
         const el = document.querySelector('[name="f_'+item.id+'"]');
         const v = el ? el.value.trim() : '';
         if(!v){ if(item.required) showErr(); }
+        else if(['nome_atleta','resp_nome','emerg_nome'].indexOf(item.id)>=0 && !fwNameOk(v)) showErr('Informe nome e sobrenome completos, só com letras.');
+        else if(item.id==='numero' && !/^(\d{1,6}[A-Za-z]?|s\/?n)$/i.test(v.replace(/\s+/g,''))) showErr('Use só o número (ex.: 120 ou 120A) ou S/N.');
+        else if(item.type==='CEP' && v.replace(/\D/g,'').length!==8) showErr('CEP inválido.');
+        else if(item.type==='UF' && !/^[A-Za-z]{2}$/.test(v)) showErr('Use a sigla do estado, ex.: PR.');
+        else if(item.type==='PHONE' && v.replace(/\D/g,'').length!==11) showErr('Informe DDD + celular com 9 dígitos.');
         else { fwData[item.id]=v; hideErr(); }
       });
 

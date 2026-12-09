@@ -44,13 +44,13 @@
       payerCpf: digits(minor ? d.resp_cpf : d.cpf),
       athlete: {
         full_name: d.nome_atleta, birth_date: brToIso(d.nascimento), cpf: digits(d.cpf) || undefined, rg: d.rg, email: d.email, phone: digits(d.whatsapp),
-        emergency_contact: d.emergencia, height: d.estatura, weight: d.peso,
-        address: { cep: d.cep, rua: d.rua, numero: d.numero, complemento: d.complemento },
+        emergency: { name: d.emerg_nome, relation: d.emerg_parentesco, phone: digits(d.emerg_tel) }, height: d.estatura, weight: d.peso,
+        address: { cep: d.cep, rua: d.rua, numero: d.numero, complemento: d.complemento, bairro: d.bairro, cidade: d.cidade, uf: d.uf },
         parent: minor ? { name: d.resp_nome, cpf: digits(d.resp_cpf), rg: d.resp_rg, phone: digits(d.resp_whatsapp), email: d.resp_email } : undefined,
         anamnesis: anamnesis
       },
       contract: { version: contractVersion(), hash: ctx.hash },
-      consents: { contract: d.aceite_contrato === 'sim', health: d.declaracao_aceite === 'concordo', image: d.declaracao_aceite === 'concordo' }
+      consents: { contract: d.aceite_contrato === 'sim', health: d.declaracao_aceite === 'concordo', image: d.uso_imagem === 'sim' }
     };
   }
   async function sha256Hex(text) {
@@ -60,7 +60,7 @@
   // O que o aceite do contrato "assina": versão + quem aceita + o que foi contratado e quando.
   function acceptanceText(d, option, when) {
     return JSON.stringify({ version: contractVersion(), athlete: d.nome_atleta, birth: d.nascimento, payer: digits(isMinorBr(d.nascimento) ? d.resp_cpf : d.cpf),
-      planDays: d.planDays, weekdays: d.weekdays, startDate: option.startDate, firstCents: option.cents, at: when });
+      planDays: d.planDays, weekdays: d.weekdays, startDate: option.startDate, firstCents: option.cents, image: d.uso_imagem === 'sim', at: when });
   }
 
   // ---------- servidor ----------

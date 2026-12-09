@@ -19,9 +19,9 @@ test('datas e maioridade', () => {
   assert.equal(t.isMinorBr('10/04/2015', '2027-02-17'), true); assert.equal(t.isMinorBr('17/02/2009', '2027-02-17'), false); assert.equal(t.isMinorBr('18/02/2009', '2027-02-17'), true);
 });
 
-const adult = { nome_atleta: 'Ana Souza', nascimento: '20/05/1990', cpf: '529.982.247-25', rg: '1', email: 'a@b.com', whatsapp: '(41) 99999-0000', emergencia: 'Mãe', cep: '80000-000', rua: 'Rua A', numero: '1',
+const adult = { nome_atleta: 'Ana Souza', nascimento: '20/05/1990', cpf: '529.982.247-25', rg: '1', email: 'a@b.com', whatsapp: '(41) 99999-0000', emerg_nome: 'Rosa Souza', emerg_parentesco: 'Mãe', emerg_tel: '(41) 98888-7777', cep: '80000-000', rua: 'Rua A', numero: '1', bairro: 'Centro', cidade: 'Curitiba', uf: 'PR',
   estatura: '170', peso: '60', q1: 'Não', q2: 'Não', q3: 'Não', planDays: 2, weekdays: [], startDate: '2027-02-20', acceptedCents: 2857, metodo: 'PIX', google_email: ' Ana@Gmail.com ',
-  aceite_contrato: 'sim', declaracao_aceite: 'concordo' };
+  aceite_contrato: 'sim', declaracao_aceite: 'concordo', uso_imagem: 'sim' };
 
 test('envio do adulto: quem paga é o próprio atleta, sem bloco de responsável, e-mail minúsculo, CPF e telefone só com dígitos', () => {
   const p = t.buildPayload(adult, { tryoutId: 'T', whatsapp: '(41) 99999-0000', hash: 'h', today: '2027-02-17' });
@@ -57,7 +57,7 @@ test('texto de qualquer origem é escapado na tela de resultado', () => {
 });
 
 test('ganchos no assistente: etapas puladas, preparo no servidor, campo V2 e envio da matrícula', () => {
-  assert.match(html, /<script src="matricula\.js\?v=3"><\/script>/);
+  assert.match(html, /<script src="matricula\.js\?v=4"><\/script>/);
   assert.match(html, /MatriculaV2\.buildPages\(fwPages\)/);
   assert.match(html, /item\.type==='V2_HTML'/); assert.match(html, /fwPages\[fwPageIndex\]\.skip/);
   assert.match(html, /if \(window\.MatriculaV2 && MatriculaV2\.enabled\) return fwSubmitV2\(\)/);
@@ -80,4 +80,14 @@ test('link de pagamento só aparece se for https', () => {
 test('o WhatsApp do chat vem da variável global userData (não de window.userData)', () => {
   assert.doesNotMatch(source, /window\.userData/);
   assert.match(source, /typeof userData !== 'undefined' && userData && userData\.whatsapp/);
+});
+
+test('padrão da rematrícula: emergência em três partes, endereço com bairro/cidade/UF e uso de imagem separado da declaração', () => {
+  const p = t.buildPayload({ ...adult, uso_imagem: 'nao' }, { tryoutId: 'T', whatsapp: 'w', hash: 'h', today: '2027-02-17' });
+  assert.equal(JSON.stringify(p.athlete.emergency), JSON.stringify({ name: 'Rosa Souza', relation: 'Mãe', phone: '41988887777' }));
+  assert.equal(p.athlete.address.bairro, 'Centro'); assert.equal(p.athlete.address.cidade, 'Curitiba'); assert.equal(p.athlete.address.uf, 'PR');
+  assert.equal(p.consents.health, true); assert.equal(p.consents.image, false);
+  const html = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
+  assert.ok(html.includes("id:'uso_imagem'") && html.includes("exclusive:'Não tenho histórico', choices:['Sedentarismo','Doenças cardíacas','Não tenho histórico']"));
+  assert.ok(!/Autorizo, de forma gratuita, irrevogável/.test(html), 'a declaração obrigatória não autoriza mais a imagem junto');
 });
