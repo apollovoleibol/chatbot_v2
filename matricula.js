@@ -21,6 +21,8 @@
   var money = function (cents) { return (Number(cents) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); };
   function brToIso(v) { var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(v || '')); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }
   function isoToBr(v) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; }
+  var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  function brDate(iso) { var p = String(iso || '').slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : ''; }
   function longDate(iso) {
     var d = new Date(iso + 'T12:00:00');
     var s = d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }); return s.charAt(0).toUpperCase() + s.slice(1);
@@ -259,6 +261,10 @@
   function resultHtml(r) {
     var w = r.welcome || {}, p = r.payment || {};
     var first = (r.athleteName || 'Atleta').split(' ')[0];
+    // Matrícula pelo chat (desde 10/12/2026): já vale para o ciclo 2027; a primeira mensalidade é proporcional aos treinos do mês
+    // de início (o recesso entre ciclos não é cobrado) e vence no dia 10 desse mês.
+    var season = w.season || (w.startDate ? Number(String(w.startDate).slice(0, 4)) : null);
+    var mes = MESES[Number(String(w.firstMonth || w.startDate || '').slice(5, 7)) - 1] || '';
     var lines = [
       ['Primeiro treino', w.startDate ? '<b>' + esc(longDate(w.startDate)) + '</b>' + (w.start ? ' às ' + esc(w.start) : '') : ''],
       ['Onde', w.nucleus ? '<b>' + esc(w.nucleus) + '</b>' + (w.address ? '<br><span class="v2-muted">' + esc(w.address) + '</span> <a class="v2-link" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(w.address) + '">Ver no mapa</a>' : '') : ''],
@@ -268,11 +274,12 @@
     var html = '<div class="flex flex-col gap-5 py-2">'
       + '<div class="flex flex-col items-center text-center gap-2">' + (r.paid ? '<div class="v2-ok" aria-hidden="true"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></div>' : '')
       + '<h3 class="text-[24px] font-bold leading-tight text-apollo-navy dark:text-white">Boas-vindas, <span class="v2-red">' + esc(first) + '</span>!</h3>'
-      + '<p class="text-[14px] v2-muted leading-snug">' + (r.paid ? 'Pagamento confirmado: agora você é um atleta Apollo.' : 'Falta só pagar a primeira mensalidade para concluir.') + '</p></div>'
+      + '<p class="text-[14px] v2-muted leading-snug">' + (season ? 'Sua matrícula no <b style="color:inherit">ciclo ' + season + '</b> está feita.' : 'Sua matrícula está feita.') + (r.paid ? ' Primeira mensalidade paga: agora você é atleta Apollo.' : '') + '</p></div>'
       + '<div class="v2-card" style="overflow:hidden">'
       + lines.map(function (l, i) { return '<div class="px-4 py-3 text-[14px] leading-snug" style="' + (i ? 'border-top:1px solid rgba(128,138,168,.28)' : '') + '"><span class="v2-k block mb-0.5">' + l[0] + '</span>' + l[1] + '</div>'; }).join('') + '</div>';
     if (!r.paid) {
-      html += '<div class="v2-alert px-4 py-4 text-[13px] leading-relaxed"><p class="v2-k mb-1">Primeira mensalidade</p><p class="text-[26px] font-extrabold leading-none mb-2">' + money(w.firstPaymentCents) + '</p>'
+      html += '<div class="v2-alert px-4 py-4 text-[13px] leading-relaxed" style="text-wrap:pretty"><p class="v2-k mb-1">' + (mes ? 'Mensalidade proporcional de ' + mes : 'Primeira mensalidade') + '</p><p class="text-[26px] font-extrabold leading-none mb-2">' + money(w.firstPaymentCents) + '</p>'
+        + (w.dueDate ? '<p class="mb-2" style="color:inherit">Já está disponível para pagamento. <b style="white-space:nowrap">O prazo é ' + esc(brDate(w.dueDate)) + '.</b></p>' : '')
         + (w.explanation || []).map(function (l) { return '<p class="v2-muted">' + esc(l) + '</p>'; }).join('');
       if (p.pix && p.pix.payload) {
         html += '<div class="mt-4 text-center">' + (p.pix.encodedImage ? '<img alt="QR Code do Pix" class="mx-auto w-44 h-44 rounded-xl bg-white p-2" style="border:1px solid #c3cadb" src="data:image/png;base64,' + esc(p.pix.encodedImage) + '">' : '')
@@ -296,7 +303,7 @@
     d.getElementById('sectionTitle').textContent = '';
     d.getElementById('sectionDescription').classList.add('hidden');
     d.getElementById('formProgressFill').style.width = '100%';
-    d.getElementById('formProgressText').textContent = r.paid ? 'Concluído!' : 'Falta o pagamento';
+    d.getElementById('formProgressText').textContent = 'Matrícula feita!';
     d.getElementById('dynamicForm').innerHTML = resultHtml(r);
     ['btnNext', 'btnBack', 'btnCancelForm'].forEach(function (id) { d.getElementById(id).style.display = 'none'; });
     d.getElementById('formScrollArea').scrollTop = 0;

@@ -88,3 +88,27 @@ test('a leitura da grade por ciclo falha com segurança: quadro usa teams.traini
   c.UrlFetchApp.fetch = url => { if (url.includes('team_season_schedules')) throw new Error('fora do ar'); return { getResponseCode: () => 200, getContentText: () => (url.includes('/rest/v1/teams') ? JSON.stringify([{ id: 'a', name: 'Turma', category: 'Escolinha', competitive: false, age_min: 8, age_max: 12, description: 'x', training_schedule: MON_1800, training_locations: { address: 'Rua' }, team_coaches: [] }]) : '[]') }; };
   assert.match(c.obterQuadroDoSupabase(), /Segunda-feira 18:00 às 19:00/);
 });
+
+// ── Ciclo por equipe (migração 106, 10/12/2026): primeiro e último treino de cada equipe; o recesso não é oferecido ──
+test('primeiro treino da equipe (team_cycles) vale no lugar da data geral; recesso no fim do ciclo também fica de fora', () => {
+  const c = scope({ now: new Date(2026, 11, 10, 8, 0), desde: '2027-01-16' });
+  c.OFERTA_CACHE = { ano: 2027, grades: {}, desde: '2027-01-16', ativa: true,
+    geral: { 2026: { from: null, until: '2026-12-12' }, 2027: { from: '2027-01-16', until: null } },
+    ciclos: { T1: { 2027: { from: '2027-01-26', until: '2027-12-04' } } } };
+  assert.equal(c.desdeDaEquipe_('T1'), '2027-01-26');
+  assert.equal(c.desdeDaEquipe_('T2'), '2027-01-16', 'sem data da equipe: a geral');
+  assert.equal(c.dentroDoCiclo_('T1', '2027-01-19'), false);
+  assert.equal(c.dentroDoCiclo_('T1', '2027-01-26'), true);
+  assert.equal(c.dentroDoCiclo_('T1', '2027-12-07'), false, 'depois do último treino de 2027');
+  assert.equal(c.dentroDoCiclo_('T2', '2026-12-19'), false, 'recesso geral de 2026');
+  const d = Array.from(c.calcularProximasDatas([], [], { 2027: TUE_1700 }, c.desdeDaEquipe_('T1'), x => c.dentroDoCiclo_('T1', x)));
+  assert.match(d[0], /^26 de janeiro/);
+});
+test('o agendamento numa data de recesso é recusado com explicação', () => {
+  const c = scope({ now: new Date(2026, 11, 10, 8, 0) });
+  c.OFERTA_CACHE = { ano: 2027, grades: { T1: { 2027: TUE_1700 } }, desde: '2027-01-16', ativa: true,
+    geral: { 2027: { from: '2027-01-16', until: null } }, ciclos: { T1: { 2027: { from: '2027-01-26', until: null } } } };
+  c.buscarTeamId = () => 'T1';
+  assert.match(c.verificarOferta_('Equipe X', '2027-01-19'), /da turma Equipe X em 2027 começam em 26\/01\/2027/);
+  assert.equal(c.verificarOferta_('Equipe X', '2027-01-26'), null);
+});
