@@ -80,8 +80,8 @@
   }
 
   // ---------- páginas ----------
-  function radioCard(name, value, checked, inner) {
-    return '<label class="cd-radio-label items-center"><input type="radio" name="' + name + '" value="' + esc(value) + '"' + (checked ? ' checked' : '') + ' class="accent-apollo-red flex-shrink-0"><span class="flex-1 flex items-center justify-between gap-3">' + inner + '</span></label>';
+  function radioCard(name, value, checked, inner, off) {
+    return '<label class="cd-radio-label items-center' + (off ? ' v2-off' : '') + '"><input type="radio" name="' + name + '" value="' + esc(value) + '"' + (checked && !off ? ' checked' : '') + (off ? ' disabled' : '') + ' class="accent-apollo-red flex-shrink-0"><span class="flex-1 flex items-center justify-between gap-3">' + inner + '</span></label>';
   }
   var CAL_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>';
   var CHEV_ICON = '<svg class="v2-chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transition:transform .2s"><path d="M6 9l6 6 6-6"/></svg>';
@@ -97,6 +97,20 @@
       + options.map(function (op) { var p = dayParts(op.startDate); return '<p><b style="color:inherit">' + esc(p.wd + ', ' + p.day + ' de ' + p.mon) + ':</b> ' + op.explanation.map(esc).join(' ') + '</p>'; }).join('') + '</div></details>';
   }
 
+  // Dias de cada plano (vêm do servidor: options, pick, available; full em cada dia). Sem essa informação, todos os dias da equipe.
+  function planInfo(o, n) {
+    var p = (o.plans || []).filter(function (x) { return Number(x.days) === Number(n); })[0];
+    if (!p) return null;
+    var opts = p.options || o.weekdays.map(function (w) { return w.day; });
+    var days = o.weekdays.filter(function (w) { return opts.indexOf(w.day) >= 0; });
+    return { days: days, pick: p.pick !== undefined ? !!p.pick : Number(n) < days.length };
+  }
+  function joinDays(names, last) { return names.length < 2 ? (names[0] || '') : names.slice(0, -1).join(', ') + ' ' + last + ' ' + names[names.length - 1]; }
+  function planDaysHint(o, p) {
+    var pl = planInfo(o, p.days), names = pl.days.map(function (w) { return w.name; });
+    return pl.pick ? 'Você escolhe ' + (p.days === 1 ? '1 dia' : p.days + ' dias') + ': ' + joinDays(names, 'ou') : joinDays(names, 'e');
+  }
+
   function planPage(ctx) {
     return {
       id: 'v2-plano', title: 'SEU PLANO', description: 'Escolha quantas vezes por semana você quer treinar.',
@@ -108,30 +122,41 @@
           var html = '<div class="v2-card px-5 py-4 mb-4"><p class="v2-k mb-1">Sua equipe</p><p class="text-[16px] font-bold">' + esc(o.team && o.team.name) + '</p>'
             + (o.team && o.team.address ? '<p class="text-[12.5px] v2-muted mt-1">' + esc(o.team.location || '') + ' · ' + esc(o.team.address) + '</p>' : '') + '</div>';
           var selected = d.planDays || (o.plans.length === 1 ? o.plans[0].days : '');
-          o.plans.forEach(function (p) { html += radioCard('v2_plan', p.days, String(selected) === String(p.days), '<b class="text-[14px]">' + esc(p.label) + '</b><span class="text-right whitespace-nowrap"><b class="text-[16px]">' + money(p.monthlyCents) + '</b><span class="block text-[11px] v2-muted">por mês</span></span>'); });
+          o.plans.forEach(function (p) {
+            var off = p.available === false;
+            html += radioCard('v2_plan', p.days, String(selected) === String(p.days), '<span><b class="text-[14px]">' + esc(p.label) + '</b>'
+              + '<span class="block text-[11.5px] v2-muted">' + esc(off ? 'Sem vagas no momento' : planDaysHint(o, p)) + '</span></span>'
+              + '<span class="text-right whitespace-nowrap"><b class="text-[16px]">' + money(p.monthlyCents) + '</b><span class="block text-[11px] v2-muted">por mês</span></span>', off);
+          });
           html += '<div id="v2_days" class="mt-4"></div>';
           return html;
         },
         afterRender: function (d) {
           var o = state.options, box = document.getElementById('v2_days');
           function draw() {
-            var chosen = Number((document.querySelector('[name="v2_plan"]:checked') || {}).value || (o.plans.length === 1 ? o.plans[0].days : 0));
+            var chosen = Number((document.querySelector('[name="v2_plan"]:checked') || {}).value || (o.plans.length === 1 && o.plans[0].available !== false ? o.plans[0].days : 0));
             if (!box) return;
-            if (!chosen || chosen >= o.weekdays.length) { box.innerHTML = chosen ? '<p class="text-[13px] v2-muted">Você treina em todos os dias da equipe: ' + o.weekdays.map(function (w) { return esc(w.name); }).join(' e ') + '.</p>' : ''; return; }
+            var pl = planInfo(o, chosen);
+            if (!pl) { box.innerHTML = ''; return; }
+            if (!pl.pick) { box.innerHTML = '<p class="text-[13px] v2-muted">Seus treinos: ' + esc(joinDays(pl.days.map(function (w) { return w.name; }), 'e')) + '.</p>'; return; }
             var picked = (d.weekdays || []).map(String);
             box.innerHTML = '<p class="v2-k mb-2">Em quais dias você vai treinar? (escolha ' + chosen + ')</p>'
-              + o.weekdays.map(function (w) { return '<label class="cd-radio-label"><input type="checkbox" name="v2_wd" value="' + w.day + '"' + (picked.indexOf(String(w.day)) >= 0 ? ' checked' : '') + ' class="accent-apollo-red flex-shrink-0 mt-0.5"><span>' + esc(w.name) + '</span></label>'; }).join('');
+              + pl.days.map(function (w) {
+                return '<label class="cd-radio-label' + (w.full ? ' v2-off' : '') + '"><input type="checkbox" name="v2_wd" value="' + w.day + '"' + (picked.indexOf(String(w.day)) >= 0 && !w.full ? ' checked' : '') + (w.full ? ' disabled' : '')
+                  + ' class="accent-apollo-red flex-shrink-0 mt-0.5"><span>' + esc(w.name) + (w.full ? ' <span class="text-[11.5px] v2-muted">· lotado (25 atletas)</span>' : '') + '</span></label>';
+              }).join('');
           }
           document.querySelectorAll('[name="v2_plan"]').forEach(function (r) { r.addEventListener('change', draw); }); draw();
         },
         collect: function (d) {
           var o = state.options;
-          var chosen = Number((document.querySelector('[name="v2_plan"]:checked') || {}).value || (o.plans.length === 1 ? o.plans[0].days : 0));
+          var chosen = Number((document.querySelector('[name="v2_plan"]:checked') || {}).value || (o.plans.length === 1 && o.plans[0].available !== false ? o.plans[0].days : 0));
           if (!chosen) return 'Escolha o plano.';
+          var pl = planInfo(o, chosen);
           var days = Array.prototype.map.call(document.querySelectorAll('[name="v2_wd"]:checked'), function (e) { return Number(e.value); });
-          if (chosen < o.weekdays.length && days.length !== chosen) return 'Escolha ' + chosen + (chosen === 1 ? ' dia' : ' dias') + ' de treino.';
-          var changed = String(d.planDays) !== String(chosen) || JSON.stringify(d.weekdays || []) !== JSON.stringify(chosen < o.weekdays.length ? days : []);
-          d.planDays = chosen; d.weekdays = chosen < o.weekdays.length ? days : []; d.plano_v2 = String(chosen);
+          if (pl.pick && days.length !== chosen) return 'Escolha ' + chosen + (chosen === 1 ? ' dia' : ' dias') + ' de treino.';
+          var changed = String(d.planDays) !== String(chosen) || JSON.stringify(d.weekdays || []) !== JSON.stringify(pl.pick ? days : []);
+          d.planDays = chosen; d.weekdays = pl.pick ? days : []; d.plano_v2 = String(chosen);
           if (changed) { state.optionsKey = ''; delete d.startDate; }
           return '';
         }
@@ -346,5 +371,5 @@
   }
 
   window.MatriculaV2 = { enabled: true, buildPages: buildPages, submit: submit, showResult: showResult, peek: peek, stopPolling: stopPolling,
-    _test: { digits: digits, brToIso: brToIso, isoToBr: isoToBr, isMinorBr: isMinorBr, buildPayload: buildPayload, acceptanceText: acceptanceText, money: money, resultHtml: resultHtml, esc: esc } };
+    _test: { digits: digits, brToIso: brToIso, isoToBr: isoToBr, isMinorBr: isMinorBr, buildPayload: buildPayload, acceptanceText: acceptanceText, money: money, resultHtml: resultHtml, esc: esc, planInfo: planInfo, planDaysHint: planDaysHint } };
 })();

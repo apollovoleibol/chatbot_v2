@@ -57,7 +57,7 @@ test('texto de qualquer origem é escapado na tela de resultado', () => {
 });
 
 test('ganchos no assistente: etapas puladas, preparo no servidor, campo V2 e envio da matrícula', () => {
-  assert.match(html, /<script src="matricula\.js\?v=4"><\/script>/);
+  assert.match(html, /<script src="matricula\.js\?v=5"><\/script>/);
   assert.match(html, /MatriculaV2\.buildPages\(fwPages\)/);
   assert.match(html, /item\.type==='V2_HTML'/); assert.match(html, /fwPages\[fwPageIndex\]\.skip/);
   assert.match(html, /if \(window\.MatriculaV2 && MatriculaV2\.enabled\) return fwSubmitV2\(\)/);
@@ -90,4 +90,19 @@ test('padrão da rematrícula: emergência em três partes, endereço com bairro
   const html = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
   assert.ok(html.includes("id:'uso_imagem'") && html.includes("exclusive:'Não tenho histórico', choices:['Sedentarismo','Doenças cardíacas','Não tenho histórico']"));
   assert.ok(!/Autorizo, de forma gratuita, irrevogável/.test(html), 'a declaração obrigatória não autoriza mais a imagem junto');
+});
+
+test('planos com dias à escolha e vagas: dias do próprio plano, lotado não entra, servidor antigo continua igual', () => {
+  const wd = [{ day: 1, name: 'segunda' }, { day: 3, name: 'quarta' }, { day: 6, name: 'sábado', full: true }];
+  const o = { weekdays: wd, plans: [{ days: 1, options: [1, 3, 6], pick: true, available: true }, { days: 3, options: [1, 3, 6], pick: false, available: false }] };
+  assert.equal(t.planInfo(o, 1).pick, true); assert.deepEqual(Array.from(t.planInfo(o, 1).days.map(w => w.day)), [1, 3, 6]);
+  assert.equal(t.planDaysHint(o, o.plans[0]), 'Você escolhe 1 dia: segunda, quarta ou sábado');
+  assert.equal(t.planDaysHint(o, o.plans[1]), 'segunda, quarta e sábado');
+  // Adulto Misto: 1x só na sexta, mesmo a equipe treinando 3 dias
+  const misto = { weekdays: [{ day: 1, name: 'segunda' }, { day: 3, name: 'quarta' }, { day: 5, name: 'sexta' }], plans: [{ days: 1, options: [5], pick: false, available: true }] };
+  assert.equal(t.planInfo(misto, 1).pick, false); assert.equal(t.planDaysHint(misto, misto.plans[0]), 'sexta');
+  // Servidor sem options/pick: como antes (todos os dias, escolhe quem treina menos que a grade)
+  const old = { weekdays: [{ day: 2, name: 'terça' }, { day: 6, name: 'sábado' }], plans: [{ days: 1 }, { days: 2 }] };
+  assert.equal(t.planInfo(old, 1).pick, true); assert.equal(t.planInfo(old, 2).pick, false);
+  assert.match(html, /\.v2-off \{ opacity: \.55; cursor: not-allowed; \}/);
 });
