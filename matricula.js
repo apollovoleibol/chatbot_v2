@@ -72,6 +72,17 @@
     if (!res.ok) throw new Error(data.error || 'Não foi possível continuar agora. Tente de novo em instantes.');
     return data;
   }
+  // Andamento do cadastro: avisa o servidor qual página está aberta (só o código e a posição), para a secretaria ver onde a pessoa parou.
+  // Falha em silêncio: nunca atrapalha o preenchimento.
+  var lastPage = '';
+  function progress(page, index, total) {
+    var c = ids();
+    if (!c.tryoutId || !page || !page.id) return;
+    var key = c.tryoutId + '|' + page.id;
+    if (key === lastPage) return;
+    lastPage = key;
+    call({ action: 'progress', tryoutId: c.tryoutId, whatsapp: c.whatsapp, page: page.id, pageIndex: index, pageTotal: total }).catch(function () { lastPage = ''; });
+  }
   function ids() {
     var ag = window._dadosCadastro && window._dadosCadastro.agendamento;
     // `userData` é uma variável global de script (const), não uma propriedade de window.
@@ -370,6 +381,6 @@
     try { var r = await call({ action: 'options', tryoutId: c.tryoutId, whatsapp: c.whatsapp }); return r.resumed ? r : null; } catch (e) { return null; }
   }
 
-  window.MatriculaV2 = { enabled: true, buildPages: buildPages, submit: submit, showResult: showResult, peek: peek, stopPolling: stopPolling,
+  window.MatriculaV2 = { enabled: true, progress: progress, buildPages: buildPages, submit: submit, showResult: showResult, peek: peek, stopPolling: stopPolling,
     _test: { digits: digits, brToIso: brToIso, isoToBr: isoToBr, isMinorBr: isMinorBr, buildPayload: buildPayload, acceptanceText: acceptanceText, money: money, resultHtml: resultHtml, esc: esc, planInfo: planInfo, planDaysHint: planDaysHint } };
 })();

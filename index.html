@@ -2050,6 +2050,7 @@
         return;
       }
       logCadastro('fwRenderPage', { pageIndex: fwPageIndex, pageId: page.id, total });
+      if (window.MatriculaV2 && MatriculaV2.enabled && MatriculaV2.progress) MatriculaV2.progress(page, fwPageIndex, total);
       const pct = Math.round((fwPageIndex / (total-1)) * 100);
       document.getElementById('formProgressFill').style.width = pct+'%';
       document.getElementById('formProgressText').textContent = 'Etapa '+(fwPageIndex+1)+' de '+total;
